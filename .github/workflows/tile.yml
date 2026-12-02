@@ -12,7 +12,7 @@ on:
       size: { description: "Block size in metres", default: "1000", required: true }
 
 permissions:
-  contents: write
+  contents: read   # results go to land-query-data with its deploy key (D-29)
 
 jobs:
   tile:
@@ -24,6 +24,8 @@ jobs:
       TILE_SIZE: ${{ inputs.size }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-repo
+        with: { key: "${{ secrets.DATA_DEPLOY_KEY }}" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r pipeline/requirements.txt
@@ -70,8 +72,8 @@ jobs:
           D=results/${TILE_XMIN}_${TILE_YMIN}
           cp -r pipeline/data /tmp/tiledata && cp pipeline/summary.md /tmp/tiledata/
           python3 pipeline/public_strip.py /tmp/tiledata   # no title references or types in public results (T-106)
-          git fetch origin tile-results && git checkout tile-results || git checkout --orphan tile-results
+          git fetch data tile-results && git checkout tile-results || git checkout --orphan tile-results
           git rm -rq --cached . 2>/dev/null || true
           mkdir -p "$D" && cp /tmp/tiledata/{provenance.json,inverse_queries.json,summary.md,qa.json} "$D/"
           git add "$D" && git -c user.name="tile workflow" -c user.email="actions@github.com" \
-            commit -qm "Tile ${TILE_XMIN},${TILE_YMIN}: run ${{ github.run_id }}" && git push -q origin tile-results
+            commit -qm "Tile ${TILE_XMIN},${TILE_YMIN}: run ${{ github.run_id }}" && git push -q data tile-results

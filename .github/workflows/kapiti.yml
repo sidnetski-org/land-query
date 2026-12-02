@@ -17,7 +17,7 @@ on:
         default: ""
 
 permissions:
-  contents: write
+  contents: read   # results go to land-query-data with its deploy key (D-29)
   actions: read   # to download block results from an earlier run (reuse_blocks_from)
 
 jobs:
@@ -121,6 +121,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-repo
+        with: { key: "${{ secrets.DATA_DEPLOY_KEY }}" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip, cache-dependency-path: pipeline/requirements.txt }
       - run: pip install -r pipeline/requirements.txt
@@ -156,9 +158,9 @@ jobs:
         run: |
           mkdir -p /tmp/out && cp district/{units.parquet,provenance.json,blocks.json,qa_summary.json,inverse_queries.json,summary.md,merge_log.txt,measures_checks.json} /tmp/out/
           python3 pipeline/public_strip.py /tmp/out   # no title references or types in public results (T-106)
-          git fetch origin kapiti-results && git checkout kapiti-results || git checkout --orphan kapiti-results
+          git fetch data kapiti-results && git checkout kapiti-results || git checkout --orphan kapiti-results
           git rm -rq --cached . 2>/dev/null || true
           rm -rf results && mkdir -p results && cp /tmp/out/* results/
           echo "Run ${{ github.run_id }} on $(date -u +%FT%TZ) merged at commit ${{ github.sha }}; blocks compiled at commit $(cat district/commits.txt)${{ inputs.reuse_blocks_from != '' && format(' (blocks from run {0})', inputs.reuse_blocks_from) || '' }}" > results/RUN.txt
           git add results && git -c user.name="kapiti workflow" -c user.email="actions@github.com" \
-            commit -qm "Kāpiti compile: run ${{ github.run_id }}" && git push -q origin HEAD:kapiti-results
+            commit -qm "Kāpiti compile: run ${{ github.run_id }}" && git push -q data HEAD:kapiti-results

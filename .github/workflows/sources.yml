@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read   # results go to land-query-data with its deploy key (D-29)
 
 jobs:
   check:
@@ -18,13 +18,15 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-repo
+        with: { key: "${{ secrets.DATA_DEPLOY_KEY }}" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -q requests shapely
       - name: Previous snapshot
         run: |
           mkdir -p prev
-          git fetch -q origin source-checks && git show origin/source-checks:checks/latest.json > prev/latest.json || echo "no previous snapshot"
+          git fetch -q data source-checks && git show data/source-checks:checks/latest.json > prev/latest.json || echo "no previous snapshot"
       - name: Check sources
         id: check
         working-directory: pipeline
@@ -48,11 +50,11 @@ jobs:
         with: { name: council-survey, path: survey/, retention-days: 30, if-no-files-found: ignore }
       - name: Push snapshot to source-checks branch
         run: |
-          git fetch -q origin source-checks && git checkout -q source-checks || git checkout -q --orphan source-checks
+          git fetch -q data source-checks && git checkout -q source-checks || git checkout -q --orphan source-checks
           git rm -rq --cached . 2>/dev/null || true
           mkdir -p checks && cp out/latest.json checks/latest.json && cp out/latest.json "checks/$(date -u +%F).json" && cp out/changes.md checks/changes.md
           git add checks && git -c user.name="source check" -c user.email="actions@github.com" \
-            commit -qm "Source check $(date -u +%F)" && git push -q origin HEAD:source-checks
+            commit -qm "Source check $(date -u +%F)" && git push -q data HEAD:source-checks
       - name: Flag changes
         if: steps.check.outputs.changed == 'true'
         run: |

@@ -17,7 +17,7 @@ env:
   COUNCIL: ${{ inputs.council || 'kapiti' }}
 
 permissions:
-  contents: write
+  contents: read   # results go to land-query-data with its deploy key (D-29)
 
 jobs:
   finish:
@@ -25,13 +25,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-repo
+        with: { key: "${{ secrets.DATA_DEPLOY_KEY }}" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -q duckdb pandas pyarrow shapely "mcp==2.3.0"
       - name: Finish
         run: |
-          git fetch -q origin $COUNCIL-results
-          mkdir -p in && git archive origin/$COUNCIL-results results | tar -x -C in
+          git fetch -q data $COUNCIL-results
+          mkdir -p in && git archive data/$COUNCIL-results results | tar -x -C in
           mkdir -p district && cd pipeline && python3 finish.py ../in/results ../district | tee ../district/finish_log.txt
       - name: Check the query service and the publishing rules (T-36, T-76)
         run: |
@@ -46,4 +48,4 @@ jobs:
           rm -rf results && mkdir -p results && cp /tmp/out/* results/
           echo "$(cat in/results/RUN.txt | head -1); finished by run ${{ github.run_id }} on $(date -u +%FT%TZ) at commit ${{ github.sha }} (row rules only, finish.py). $(cat district/finish_note.txt)" > results/RUN.txt
           git add results && git -c user.name="finish workflow" -c user.email="actions@github.com" \
-            commit -qm "$COUNCIL finish: run ${{ github.run_id }}" && git push -q origin HEAD:$COUNCIL-results
+            commit -qm "$COUNCIL finish: run ${{ github.run_id }}" && git push -q data HEAD:$COUNCIL-results
