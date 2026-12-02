@@ -44,6 +44,21 @@ def _safe(msg):
     return str(msg).replace(os.environ.get("LINZ_API_KEY") or "\0", "***")
 
 
+def _poll(job, h, layer, tries=8):
+    """The export job's state, asking again on a passing failure: an empty or non-JSON answer, a 429 or a 5xx
+    (2026-12-03: one empty answer while polling ended a whole national run). Waits 15 s, 30 s, ... up to 2 min."""
+    for i in range(tries):
+        try:
+            r = requests.get(job["url"], headers=h, timeout=120)
+            if r.status_code == 429 or r.status_code >= 500: raise ValueError(f"status {r.status_code}")
+            if r.status_code >= 400: raise RuntimeError(_safe(f"export of layer {layer}: poll refused {r.status_code} {r.text[:300]}"))
+            return r.json()
+        except (ValueError, requests.RequestException) as e:   # JSONDecodeError is a ValueError
+            if i == tries - 1: raise RuntimeError(_safe(f"export of layer {layer}: polling failed {tries} times ({e})")) from None
+            print(_safe(f"export of layer {layer}: poll failed ({e}); asking again"), flush=True)
+            time.sleep(min(15 * 2 ** i, 120))
+
+
 def lds_export(layer, out_dir, timeout=3600):
     """Path of the GeoPackage of a whole LINZ Data Service layer in NZTM2000, exported and downloaded."""
     h = {"Authorization": "key " + _key()}
@@ -54,7 +69,7 @@ def lds_export(layer, out_dir, timeout=3600):
     while job.get("state") not in ("complete", "error", "cancelled"):
         if time.time() - t0 > timeout: raise RuntimeError(f"export of layer {layer} not ready after {timeout} s")
         time.sleep(15)
-        job = requests.get(job["url"], headers=h, timeout=120).json()
+        job = _poll(job, h, layer)
     if job["state"] != "complete": raise RuntimeError(f"export of layer {layer}: {job['state']}")
     path = os.path.join(out_dir, f"lds-{layer}.zip")
     with requests.get(job["download_url"], headers=h, stream=True, timeout=600) as d:
