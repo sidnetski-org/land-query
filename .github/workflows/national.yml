@@ -2,14 +2,15 @@ name: National index
 
 # The national index (T-102): every parcel in New Zealand from LINZ data, built in shares of the
 # 40 km tiles listed in pipeline/nz_tiles.json (`national_index.py plan` lists them again), merged, checked and
-# published as a release file. Free: the repository is public (D-24). With source "bulk" (the default) one job first
-# downloads every layer for the whole country (bulk.py: LINZ Data Service exports with the key, small layers from the
-# ArcGIS services once), and the shares read only those files, so they make no requests to LINZ and can run 20 at once.
+# kept as this run's `national-index` artifact (30 days; title columns dropped by national_merge.py, T-106). With source
+# "bulk" (the default) one job first downloads every layer for the whole country (bulk.py: LINZ Data Service exports
+# with the key, small layers from the ArcGIS services once), and the shares read only those files, so they make no
+# requests to LINZ and can run 20 at once. Free: this code repository is public (D-24).
 #
-# Monthly (D-27): on the 3rd of each month it builds with the defaults, compares the result with the last published
-# index (national_compare.py) and, if nothing moved further than a month of LINZ changes explains, publishes it and
-# rebuilds the map. If a check fails, the build waits as an artifact for a person, who publishes it with publish_run.
-# The first index is always published by a person, after a review.
+# Monthly (D-27): on the 3rd of each month it builds with the defaults. Publishing is on Sid's laptop since D-29
+# (service/laptop/national_publish.sh, before each weekly map publish): it compares the artifact with the current index
+# (national_compare.py), releases it in the private sidnetski/land-query-data if nothing moved further than a month of
+# LINZ changes explains, and draws the map from it; otherwise it waits for a person (--force after a look).
 
 on:
   schedule:
@@ -46,14 +47,10 @@ on:
         description: "Instead of building: merge the shares an earlier run built (its run id; shares are kept 3 days)"
         required: false
         default: ""
-      publish_run:
-        description: "Instead of building: publish the index an earlier run built (its run id), once it has been reviewed"
-        required: false
-        default: ""
 
 permissions:
-  contents: write   # the release
-  actions: read     # to fetch an earlier run's index (publish_run)
+  contents: read
+  actions: read     # to fetch an earlier run's bulk download or shares (bulk_run, reuse_run, merge_run)
 
 jobs:
   plan:
@@ -66,11 +63,11 @@ jobs:
       build: ${{ steps.s.outputs.build }}
     steps:
       - id: s
-        env: { N: "${{ inputs.shares || '40' }}", SOURCE: "${{ inputs.source || 'bulk' }}", PUB: "${{ inputs.publish_run }}", MERGE: "${{ inputs.merge_run }}" }
+        env: { N: "${{ inputs.shares || '40' }}", SOURCE: "${{ inputs.source || 'bulk' }}", MERGE: "${{ inputs.merge_run }}" }
         run: |
           python3 -c "import json, os; print('shares=' + json.dumps(list(range(int(os.environ['N'])))))" >> "$GITHUB_OUTPUT"
           echo "n=$N" >> "$GITHUB_OUTPUT"; echo "source=$SOURCE" >> "$GITHUB_OUTPUT"
-          if [ -z "$PUB$MERGE" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; else echo "build=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -z "$MERGE" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; else echo "build=false" >> "$GITHUB_OUTPUT"; fi
 
   bulk:
     needs: plan
@@ -170,10 +167,8 @@ jobs:
     needs: [plan, share]
     # runs after the shares whether or not the bulk job before them was skipped (a skipped job upstream would skip this
     # one too: run 42774512412 built every share and merged nothing), or alone on an earlier run's shares (merge_run)
-    if: always() && inputs.publish_run == '' && (needs.share.result == 'success' || inputs.merge_run != '')
+    if: always() && (needs.share.result == 'success' || inputs.merge_run != '')
     runs-on: ubuntu-latest
-    outputs:
-      passed: ${{ steps.compare.outputs.passed }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -191,37 +186,3 @@ jobs:
           python3 pipeline/national_merge.py shares nz "${{ needs.plan.outputs.n }}"
       - uses: actions/upload-artifact@v4
         with: { name: national-index, path: nz/, retention-days: 30 }
-      - name: Compare with the last published index
-        id: compare
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          tag=$(gh release list --repo "${{ github.repository }}" --limit 100 --json tagName --jq '[.[] | select(.tagName | startswith("national-"))][0].tagName // ""')
-          if [ -z "$tag" ]; then echo "no published index yet: the first is published by a person after a review"; echo "passed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          gh release download "$tag" --repo "${{ github.repository }}" --pattern index.parquet --dir last
-          if python3 pipeline/national_compare.py last/index.parquet nz/index.parquet; then echo "passed=true" >> "$GITHUB_OUTPUT"
-          else echo "passed=false" >> "$GITHUB_OUTPUT"; echo "::warning::differs from $tag beyond a month of changes: not published; a person looks, then runs again with publish_run"; fi
-
-  publish:
-    # by a person (publish_run: an earlier build's run id, once reviewed), or by the monthly build itself when the
-    # comparison with the last published index passed (D-27)
-    needs: merge
-    if: always() && (inputs.publish_run != '' || (github.event_name == 'schedule' && needs.merge.outputs.passed == 'true'))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write   # the release
-      actions: write    # to start the map site build
-    env: { RUN: "${{ inputs.publish_run || github.run_id }}" }
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: national-index, path: nz, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
-      - uses: actions/checkout@v4
-        with: { path: code }
-      - run: pip install -q pyarrow && python3 code/pipeline/public_strip.py nz   # never title references or types (T-106), whatever code built it
-      - env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          commit=$(python3 -c "import json; print(json.load(open('nz/provenance.json'))['commit'])")
-          tag="national-$(date -u +%Y-%m-%d)-$RUN"
-          gh release create "$tag" nz/index.parquet nz/provenance.json nz/run.json --repo "${{ github.repository }}" \
-            --title "National index $(date -u +%Y-%m-%d)" \
-            --notes "Every primary parcel in New Zealand, from LINZ data (CC BY 4.0; attribute Land Information New Zealand) with district boundaries from Stats NZ (CC BY 4.0; attribute Stats NZ) and elevation including Geographx's 8 m model. Built from $commit by run $RUN. Each tile's sources are in provenance.json; columns: SOURCES.md; counts: run.json."
-          # the map follows the newest index at the next weekly laptop publish (site/publish_full.sh, service/laptop/)

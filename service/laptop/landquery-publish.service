@@ -3,6 +3,7 @@ Description=land-query: weekly whole-country map build and publish (site/publish
 [Service]
 Type=oneshot
 WorkingDirectory=%h/work/projects/land-query
+ExecStartPre=-%h/work/projects/land-query/service/laptop/national_publish.sh
 ExecStart=%h/work/projects/land-query/site/publish_full.sh
 Nice=10
 IOSchedulingClass=idle
