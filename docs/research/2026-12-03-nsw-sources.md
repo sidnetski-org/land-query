@@ -25,6 +25,23 @@ appear to forbid what we would do with it. Most other layers are open enough.
 2. Read in a browser (blocked to the reader): the Spatial Services web-services terms, the G-NAF EULA v2, ELVIS terms.
 3. Decide ODbL for buildings (share-alike on the derived index) or go without building outlines.
 
+## Victoria and Queensland (second read, same day: [raw notes](2026-12-03-vic-qld-raw.md))
+
+| | Queensland | Victoria |
+| --- | --- | --- |
+| Cadastre | QSCF (replacing the DCDB): **whole-state file geodatabase download**, CC BY 4.0 on the state's own page; no restrictive terms found | Vicmap Property CC BY 4.0, DataShare downloads; DataShare terms say "no reproduction without consent" (text truncated); licensing page unreadable |
+| Addresses | Property address Queensland, CC BY 4.0 (area extracts) | Vicmap Address CC BY 4.0 |
+| Zoning | no statewide layer: per council | Vicmap Planning, statewide, CC BY 4.0, weekly |
+| Flood | QFAO, statewide but interim (not parcel inundation) | in planning overlays (to confirm) |
+| Bushfire | QFES regional packs, some CC BY 4.0, some links dead | in planning overlays (to confirm) |
+| Buildings | none statewide found | Vicmap Buildings by request; larger buildings open |
+| Elevation | ELVIS, free for LiDAR older than 3 years | not checked |
+
+**Recommendation: Queensland first, not NSW.** Its cadastre, the layer everything hangs on, is the only one of the three
+with a whole-state open download and no terms in the way. Zoning per council is the same work as NZ's council zoning.
+Victoria second, once its licence page is read in a browser. NSW last, after written confirmation from Spatial Services.
+The board says "NSW first" (owner, 16 Nov): the change is put to the owner.
+
 ## Other states, for comparison later
 The board's note (T-27) lists NSW, Victoria, Queensland, SA and the ACT as largely open. Victoria (Vicmap, CC BY 4.0, bulk
 via the Spatial Datamart) and Queensland (DCDB, CC BY 4.0, bulk download from QSpatial) are worth checking next: either
