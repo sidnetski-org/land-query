@@ -49,7 +49,9 @@ function fit(){ const [fx0, fy0, fx1, fy1] = meta.fit || [bx0+15000, by0+15000, 
 const sx = x => W/2 + (x-view.cx)*view.s, sy = y => H/2 - (y-view.cy)*view.s;
 function resize(){ const r = canvas.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio||1); W = r.width; H = r.height;
   for(const c of [canvas, over]){ c.width = Math.round(W*dpr); c.height = Math.round(H*dpr); }
-  if(!view.init && W > 0){ fit(); view.init = true; } draw(); }
+  if(!view.init && W > 0){ fit(); view.init = true; }
+  // setting the size blanks the canvas: draw again at once, not on the next frame, so no black frame shows
+  try { if(meta) { pending = false; render(); return; } } catch(e){} draw(); }
 
 // ---- colours
 let mode = 'ground_mean_m', filter = 'all', gen = 0;   // gen: bumped when colours change, so tiles redraw
@@ -284,7 +286,9 @@ function render(){
   const now = performance.now(); let fading = false;
   const inView = q => { const TT = BASE / 2**q.z, x0 = OX+q.i*TT, y0 = OY+q.j*TT; return !(x0>vx1||x0+TT<vx0||y0>vy1||y0+TT<vy0); };
   // tiles of other levels already made cover the view while these arrive
-  const others = [...tiles.values()].filter(q => q.z !== za && q.z !== zb && Math.abs(q.z - zf) <= 3 && inView(q)).sort((a,b)=>a.z-b.z);
+  // (any coarser level, however far: a blurry tile beats the black sea showing through while zooming in fast;
+  // finer ones only within 3 levels)
+  const others = [...tiles.values()].filter(q => q.z !== za && q.z !== zb && (q.z < za || q.z - zf <= 3) && inView(q)).sort((a,b)=>a.z-b.z);
   for(const q of others){ quad(q, 1); keep.add(q.z+'/'+q.i+'/'+q.j); q.used = frame; }
   // level a at full strength, level b over it at strength t (each also fading in when first made)
   for(const [z, w] of [[za, 1], [zb, t]]) for(const [i, j] of wants[z]){ const q = tiles.get(z+'/'+i+'/'+j); if(!q) continue;
