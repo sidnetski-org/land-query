@@ -10,6 +10,14 @@ Standing priorities:
 - Risk list: [`RISKS.md`](RISKS.md) | Decision log: [`DECISIONS.md`](DECISIONS.md) | Plan details: [`PLAN.md`](PLAN.md) | Sources: [`SOURCES.md`](SOURCES.md)
 
 ## Doing (at most 3)
+- T-130: Handover to Sid (sidnetski), from chat 20261202T093048Z; in order:
+  1. Whole country on the map, labelled "preview, not yet reviewed" until a review (national index copied from the original release, hashes checked; map at https://landquery.sidnetski.com).
+  2. Board, AGENTS.md and decisions updated for the move: the cost rule (D-28) follows Sid's own money and accounts; owner-account items closed or replaced (T-129 R2 -> B2 behind a free Worker; T-127 owner's Actions budget -> Sid's account budget).
+  3. Results written to sidnetski/land-query-data; full national detail (about 107,000 files) on Sid's own storage.
+  4. Automated jobs on again in Sid's repositories (monthly national build D-27, weekly sources and pages), each checked once.
+  5. Both repositories in Sid's nightly backup; exit line in Sid's hosting policy (D-61, done).
+  6. Owner decisions carried over, not decided by Sid: T-126 (paid host, about US$12 a month: owner's yes, Sid's money); T-35 (council contact: drafts only, sent only with the owner's yes).
+  7. The project's review rules kept (fresh-eyes reviews before publishing downloads or serving outside users).
 
 ## Waiting on you
 - T-129: Turn R2 back on in the Cloudflare dashboard (R2 Object Storage). The map site cannot send its data: Cloudflare answers "Please enable R2 through the Cloudflare Dashboard" (21 Nov; the earlier 403 was the same). R2 asks for a payment method on file even for the free allowance; land-query stays inside it (10 GB, 1 million writes a month), so the cost is $0 and within the weekly cap (D-28). If Cloudflare shows an unpaid amount or a failed card, tell the agent before paying anything. The map workflow now checks R2 first and stops in seconds. Raised 2026-11-21.
