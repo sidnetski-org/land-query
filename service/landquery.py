@@ -105,7 +105,9 @@ class LandQuery:
     # ---- queries ----
     def parcel(self, unit_id=None, appellation=None, columns=None):
         if unit_id is None and not appellation: raise QueryError("give unit_id or appellation")
-        if unit_id is not None:
+        if unit_id is not None:   # True and 1.5 are not parcel ids (int() would make both 1)
+            if isinstance(unit_id, bool) or (isinstance(unit_id, float) and not unit_id.is_integer()):
+                raise QueryError("unit_id is a LINZ parcel id, a whole number")
             try: unit_id = int(unit_id)
             except (TypeError, ValueError, OverflowError): raise QueryError("unit_id is a LINZ parcel id, a whole number") from None
         where = [dict(column="unit_id", op="=", value=int(unit_id))] if unit_id is not None else \
@@ -180,11 +182,12 @@ class LandQuery:
         iq = json.load(open(os.path.join(self.dir, "inverse_queries.json")))
         q = next((x for x in iq["queries"] if x["id"] == qid), None)
         if q is None: raise QueryError(f"unknown query {qid!r}; available: {[x['id'] for x in iq['queries']]}")
-        used = {k for k in q["rows"][0] if k not in ("unit_id", "appellation", "block_id", "sources")} if q["rows"] else set()
+        used = {k for r in q["rows"] for k in r if k not in ("unit_id", "appellation", "block_id", "sources")}
         # judged by every source the query draws on, not only the columns it returns: a query can filter on a
         # withheld column, or rename one, without returning it (T-52)
         blocked = sorted(k for k in q.get("provenance", {}) if not self.sources.get(k, {}).get("licence_cleared"))
-        blocked += sorted(c for c in used if c in cat.PUBLIC_EXCLUDE)
+        # and by the columns it returns: a source left out of its provenance must not let a withheld column through
+        blocked += sorted(c for c in used if c in cat.PUBLIC_EXCLUDE or c in self.withheld)
         # a withheld column named anywhere in the SQL (a filter or the order) can be read back from the rows (T-70)
         blocked += sorted(c for c in cat.PUBLIC_EXCLUDE if re.search(rf"\b{c}\b", q.get("sql") or ""))
         if self.audience == "public" and (blocked or not q.get("provenance")):
@@ -226,12 +229,14 @@ class LandQuery:
             return f"{q} IN ({', '.join('?' * len(v))})", list(v)
         if op == "is_null": return f"{q} IS NULL", []
         if op == "not_null": return f"{q} IS NOT NULL", []
-        if op == "contains": return f"CAST({q} AS VARCHAR) ILIKE ?", ["%" + str(v).replace("%", "").replace("_", "") + "%"]
+        if op == "contains":   # the text itself: % and _ escaped, not dropped (dropping them found nothing that holds one)
+            return f"CAST({q} AS VARCHAR) ILIKE ? ESCAPE '\\'", ["%" + re.sub(r"([\\%_])", r"\\\1", str(v)) + "%"]
         if op == "has_class":
             # an overlay column: class name, optionally with a minimum share of the parcel ({"class": ..., "min_pct": ...})
             cls, mn = (v.get("class"), v.get("min_pct", 0)) if isinstance(v, dict) else (v, 0)
             try: mn = float(mn)
             except (TypeError, ValueError): raise QueryError("min_pct must be a number") from None
+            if not math.isfinite(mn): raise QueryError("min_pct must be a finite number")
             if not isinstance(cls, str) or not SAFE_CLASS.match(cls) or '"' in cls: raise QueryError("class name has unexpected characters")
             return f"coalesce(json_extract({q}, ?)::DOUBLE, -1) >= ?", ['$."' + cls + '"', max(float(mn), 0.000001)]
         raise QueryError(f"unknown op {op!r}; use one of {sorted(OPS) + ['in', 'is_null', 'not_null', 'contains', 'has_class']}")

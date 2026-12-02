@@ -453,6 +453,65 @@ def test_the_service_review_fixes_hold():
     assert len(rl.buckets) == 3 and "1.2.3.4" not in rl.buckets and "5.5.5.4" in rl.buckets
 
 
+def test_behind_a_proxy_the_limit_reads_the_last_forwarded_for_line():
+    """Review, 3 Dec: a caller can send its own X-Forwarded-For line ahead of the one the proxy adds or appends to; the
+    limit read the first line, so a caller changing it each time was never limited."""
+    import asyncio
+    os.environ.setdefault("LANDQ_RESULTS", fixture())
+    import server
+    async def app(scope, receive, send): await server.RateLimit._send(send, 200, b"ok")
+    rl = server.RateLimit(app, per_minute=2, trust_proxy=True)
+    def call(own):
+        sent = []
+        async def send(m): sent.append(m)
+        headers = [(b"x-forwarded-for", own.encode()), (b"x-forwarded-for", b"1.2.3.4")]   # the caller's line, then the proxy's
+        asyncio.run(rl(dict(type="http", path="/mcp", headers=headers, client=("10.0.0.1", 1)), None, send))
+        return sent[0]["status"]
+    assert [call(f"9.9.9.{i}") for i in range(3)] == [200, 200, 429]
+    assert list(rl.buckets) == ["1.2.3.4"]
+
+
+@kapiti_only
+def test_a_precomputed_query_returning_a_withheld_column_is_withheld_whatever_its_provenance_says():
+    """Review, 3 Dec: the public check trusted the query's provenance, which the pipeline builds only from sources the run
+    recorded, and looked only at the first row's columns. A withheld column in any row now withholds the query."""
+    d = fixture()
+    iq = json.load(open(os.path.join(d, "inverse_queries.json")))
+    iq["queries"].append(dict(id="Z1", name="n", question="q", sql="s", count=2, provenance={"parcels": dict(url="u")},
+                              rows=[dict(unit_id=1, sources={}), dict(unit_id=2, zones='{"Open Space Zone": 100.0}', sources={})]))
+    json.dump(iq, open(os.path.join(d, "inverse_queries.json"), "w"))
+    r = LandQuery(d, "public").inverse_query("Z1")
+    assert r.get("withheld") is True and "rows" not in r, r
+    assert LandQuery(d, "internal").inverse_query("Z1")["count"] == 2
+
+
+def test_contains_looks_for_percent_and_underscore_as_text():
+    """Review, 3 Dec: `contains` dropped % and _ from the text, so "_" matched every row and text holding either could
+    never be found."""
+    lq = LandQuery(fixture(), "internal")
+    assert lq.search(where=[dict(column="appellation", op="contains", value="_")])["total"] == 0
+    assert lq.search(where=[dict(column="appellation", op="contains", value="1%")])["total"] == 0
+    assert lq.search(where=[dict(column="appellation", op="contains", value="\\")])["total"] == 0
+    assert lq.search(where=[dict(column="appellation", op="contains", value="lot 1 dp")])["total"] == 1   # still case-blind
+
+
+def test_has_class_refuses_a_minimum_that_is_not_finite():
+    """Review, 3 Dec: min_pct "nan" or "inf" was taken and silently matched nothing."""
+    lq = LandQuery(fixture(), "internal")
+    for mn in ("nan", float("inf"), "-inf"):
+        try: lq.search(where=[dict(column="zones", op="has_class", value={"class": "Open Space Zone", "min_pct": mn})]); assert False, mn
+        except QueryError as e: assert "finite" in str(e)
+
+
+def test_parcel_refuses_ids_that_are_not_whole_numbers():
+    """Review, 3 Dec: int() made True and 1.5 into parcel 1, and returned it."""
+    lq = LandQuery(fixture(), "internal")
+    for bad in (True, 1.5, float("nan")):
+        try: lq.parcel(unit_id=bad); assert False, bad
+        except QueryError: pass
+    assert lq.parcel(unit_id=1.0)["total"] == 1 and lq.parcel(unit_id="2")["total"] == 1
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

@@ -86,9 +86,9 @@ class RateLimit:
         self.cap, self.buckets, self.busy = float(per_minute), collections.OrderedDict(), set()
 
     def client(self, scope):
-        if self.trust:
-            for k, v in scope.get("headers", []):
-                if k == b"x-forwarded-for": return v.decode("latin-1").split(",")[-1].strip()
+        if self.trust:   # the proxy's entry is the last of the last header line: earlier lines can be the caller's own
+            xff = [v for k, v in scope.get("headers", []) if k == b"x-forwarded-for"]
+            if xff: return xff[-1].decode("latin-1").split(",")[-1].strip()
         return (scope.get("client") or ("?",))[0]
 
     async def __call__(self, scope, receive, send):
