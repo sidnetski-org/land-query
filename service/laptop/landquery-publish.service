@@ -1,0 +1,9 @@
+[Unit]
+Description=land-query: weekly whole-country map build and publish (site/publish_full.sh; ~32 min build, ~7 min upload)
+[Service]
+Type=oneshot
+WorkingDirectory=%h/work/projects/land-query
+ExecStart=%h/work/projects/land-query/site/publish_full.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h

@@ -25,7 +25,7 @@ Standing priorities:
      - [x] LINZ Data Service and Stats NZ Datafinder keys: Sid's own Koordinates account (sid@sidnetski.com); GitHub secrets on sidnetski/land-query. The owner's keys are not used.
      - [x] Results branches (kapiti-, porirua-, tile-results, source-checks, national-pilot): in land-query-data; workflows write there with a deploy key (item 3).
      - [x] Owner's things left alone: the original aashtonnz/land-query (its Pages site, Actions, R2 bucket plan and keys) is the owner's to archive; nothing of it is used.
-     - [ ] Scheduled jobs: none run anywhere yet (Actions off on both repositories); item 4 turns them on in Sid's repositories, and the weekly map build becomes a laptop job (site/publish_full.sh).
+     - [ ] Scheduled jobs: the weekly map build and publish is a laptop job (site/publish_full.sh, timer Tue 02:20 NZ, service/laptop/; pages.yml removed). Actions still off on both repositories; item 4 turns the results workflows on in Sid's repositories.
      - [ ] Artifacts: none needed from the original's Actions runs (the national index came as a release).
 
 ## Waiting on you

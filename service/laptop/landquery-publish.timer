@@ -1,0 +1,7 @@
+[Unit]
+Description=land-query weekly map publish, Tuesday 02:20 NZ (done before the 04:00 restart)
+[Timer]
+OnCalendar=Tue 02:20
+Persistent=true
+[Install]
+WantedBy=timers.target

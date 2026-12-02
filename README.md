@@ -43,8 +43,9 @@ This project follows [ai-working-practices](https://github.com/aashtonnz/ai-work
   national LiDAR mosaics; `report_page.py` turns it into a page. On GitHub: [`report.yml`](.github/workflows/report.yml).
 - **[`site/build_map.py`](site/build_map.py), [`site/map.js`](site/map.js)**: the public map site (T-105): parcels cut into
   pieces at three levels of detail and loaded by area, drawn on the graphics card (WebGL 2) into map tiles so a
-  zoomed-out view blends parcels by area. Published by [`pages.yml`](.github/workflows/pages.yml): the page on GitHub
-  Pages, the whole country's map data (about 2 GB) on Cloudflare R2 (D-26, `upload_r2.py`).
+  zoomed-out view blends parcels by area. Published weekly from Sid's laptop by [`site/publish_full.sh`](site/publish_full.sh)
+  ([`service/laptop/`](service/laptop/)): the page on GitHub Pages (gh-pages branch), the whole country's map data
+  (about 2 GB) as Cloudflare Workers static assets ([`service/data-worker/`](service/data-worker/)).
 - **[`site/`](site/)**: the project page, a parcel explorer of both councils showing only public-mode columns (T-98). `python3 site/build_site.py OUT.html` builds it from the published results; it is published as a private Claude page.
 - **[`.github/workflows/finish.yml`](.github/workflows/finish.yml)**: applies the row rules (`finish_row` in
   `pipeline/overlays.py`) to the published results and republishes them, in a few minutes for about US$0.02, with the
