@@ -1,4 +1,6 @@
-"""Send a map build's data to Cloudflare R2 (D-26): upload_r2.py DATA_DIR BUILD (or upload_r2.py check: can the bucket be reached).
+"""Send a map build's data to S3-compatible storage: upload_s3.py DATA_DIR BUILD (or upload_s3.py check: can the bucket be
+reached). Since D-29 that is Sid's private Backblaze B2 bucket, read by the Worker in service/data-worker (no public bucket:
+B2 asks for a card for those); before, Cloudflare R2 (D-26). Provider code is only client_from_env (D-61).
 
 BUILD names the data by its content (build_map.data_id). Puts every file under DATA_DIR at builds/BUILD/<its path> in
 the bucket, many at once (about 107,000 small files: the AWS command line sent about 25 a second, too slow for the
@@ -6,7 +8,8 @@ job), never changed once written so browsers may keep them a year, and meta.json
 complete. A build whose folder is already complete (its data unchanged) sends only meta.json again, to mark it newest:
 one write instead of 107,000. Then keeps the newest KEEP complete builds, by when their meta.json was written, and
 deletes the rest, incomplete ones included, 1,000 objects a request. Reads the bucket, endpoint and keys from the
-environment: R2_BUCKET, R2_ACCOUNT_ID, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
+environment: S3_ENDPOINT (e.g. https://s3.us-west-004.backblazeb2.com), S3_BUCKET, AWS_ACCESS_KEY_ID,
+AWS_SECRET_ACCESS_KEY; or, for R2, R2_ACCOUNT_ID and R2_BUCKET.
 """
 import os, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -97,25 +100,33 @@ def prune(client, bucket, keep=KEEP, current=None):
 def client_from_env():
     import boto3
     from botocore.config import Config
-    return boto3.client("s3", endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com", region_name="auto",
-                          config=Config(max_pool_connections=THREADS, retries=dict(max_attempts=10, mode="adaptive")))
+    url = os.environ.get("S3_ENDPOINT") or f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com"
+    region = url.split(".")[1] if "backblazeb2.com" in url else "auto"   # B2: s3.<region>.backblazeb2.com
+    # checksums only when an operation needs them: B2 does not take every header newer boto3 adds by default
+    return boto3.client("s3", endpoint_url=url, region_name=region,
+                          config=Config(max_pool_connections=THREADS, retries=dict(max_attempts=10, mode="adaptive"),
+                                        request_checksum_calculation="when_required", response_checksum_validation="when_required"))
+
+
+def bucket_from_env():
+    return os.environ.get("S3_BUCKET") or os.environ["R2_BUCKET"]
 
 
 def check():
     """One listing of the bucket, before the half-hour build: R2 switched off on the account answers NotEntitled
     ("Please enable R2 through the Cloudflare Dashboard", 21 Nov), a wrong key 403."""
-    try: client_from_env().list_objects_v2(Bucket=os.environ["R2_BUCKET"], Prefix="builds/", MaxKeys=1)
+    try: client_from_env().list_objects_v2(Bucket=bucket_from_env(), Prefix="builds/", MaxKeys=1)
     except Exception as e:
         code = getattr(e, "response", {}).get("Error", {}).get("Code", "")
         why = {"NotEntitled": "R2 is not enabled on the Cloudflare account: the owner turns it on in the Cloudflare dashboard (R2)",
                "403": "the key was refused: check the R2 secrets and the token's permissions", "AccessDenied": "the key was refused"}.get(code, str(e)[:200])
-        raise SystemExit(f"R2 cannot be reached ({code}): {why}. Nothing built or sent.")
-    print("R2 reachable", flush=True)
+        raise SystemExit(f"The bucket cannot be reached ({code}): {why}. Nothing built or sent.")
+    print("bucket reachable", flush=True)
 
 
 def main(root, build):
     client = client_from_env()
-    bucket = os.environ["R2_BUCKET"]
+    bucket = bucket_from_env()
     t0 = time.time(); n = upload(client, bucket, root, build)
     print(f"{n} files to builds/{build}/ in {time.time() - t0:.0f} s" + (" (data unchanged: already there)" if n == 1 else ""), flush=True)
     print("deleted older or incomplete builds:", prune(client, bucket, current=build) or "none")

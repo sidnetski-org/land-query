@@ -56,7 +56,7 @@ jobs:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
         run: |
           [ -n "$AWS_ACCESS_KEY_ID" ] || { echo "R2 secrets not set"; exit 0; }
-          pip install -q boto3 && python3 site/upload_r2.py check
+          pip install -q boto3 && python3 site/upload_s3.py check
       - name: Test and build the site
         run: |
           python3 site/test_site.py
@@ -76,7 +76,7 @@ jobs:
           [ -n "$AWS_ACCESS_KEY_ID" ] || { echo "R2 secrets not set: nothing sent"; exit 0; }
           # 128 at a time with boto3 (the AWS command line managed about 25 files a second: over an hour); each build
           # under its own folder, never changed once written; the newest three kept
-          python3 site/upload_r2.py _site/data "$(cat _site/BUILD.txt)"
+          python3 site/upload_s3.py _site/data "$(cat _site/BUILD.txt)"
           rm -rf _site/data
           du -sm _site
       - uses: actions/upload-pages-artifact@v3

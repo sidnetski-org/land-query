@@ -111,6 +111,12 @@ CELLS = {3: 48.0, 4: 150.0, 5: 600.0} if NATIONAL else {}
 # then goes to Cloudflare R2, being larger than GitHub Pages allows. Search is split into small files by the first
 # letters of each legal description and address (search/{key}.json, keys in meta.search_keys)
 FULL = bool(NATIONAL and os.environ.get("LQ_FULL"))
+DETAIL_MAX = 4_000_000   # bytes: a side-panel file larger than this is split by parcel id (meta.detail_parts)
+DETAIL_PARTS = {}
+# Full mode is served as static files from Cloudflare (D-29), which allows 20,000 files a site on the free plan: the
+# finest squares are larger there (LQ_L0_SIDE metres, default 8192), so level 0 and the side panel take a quarter
+# to a sixteenth of the files. The page reads each piece's extent from meta.json, so it needs no change.
+if FULL: LEVELS = [(int(os.environ.get("LQ_L0_SIDE", "8192")), LEVELS[0][1])] + LEVELS[1:]
 NAT = None          # full mode: the national rows the side panel and search need, for parcels without a full row in P
 DETAIL_IDS = None   # parcels with a full row in P (councils, pilot); None: every parcel
 NATVALS = {}        # national mode: measure -> (parcel ids, values) for every parcel in the country
@@ -265,7 +271,7 @@ def data_id(root):
     return h.hexdigest()[:16]
 
 
-def write_search_shards(rows, max_bytes=400_000):
+def write_search_shards(rows, max_bytes=400_000, start=3):
     """Search split by the first letters of each legal description and address: 3 letters and digits, a longer prefix
     where a file would pass max_bytes. Each file holds the parcels whose description or address starts that way;
     returns the keys (the page picks the longest one the typed text starts with)."""
@@ -284,7 +290,7 @@ def write_search_shards(rows, max_bytes=400_000):
                 yield from split(g, n + 1)
             else: yield key, [e for _, e in g]
     keys = []
-    for key, es in split(entries, 3):
+    for key, es in split(entries, start):
         json.dump(es, open(os.path.join(d, key + ".json"), "w"), separators=(",", ":"), ensure_ascii=False); keys.append(key)
     print(len(keys), "search files,", len(entries), "entries")
     return sorted(keys)
@@ -549,7 +555,14 @@ def main():
                     vals = {f: sub[f].tolist() for f in DETAIL if f in sub.columns}
                     for k, pid in enumerate(rest):
                         det[str(pid)] = [clean("n" if f == "c" else (vals[f][k] if f in vals else None)) for f in DETAIL]
-                json.dump(det, open(os.path.join(OUT, "data", "detail", key + ".json"), "w"), separators=(",", ":"), ensure_ascii=False)
+                blob = json.dumps(det, separators=(",", ":"), ensure_ascii=False).encode()
+                parts = -(-len(blob) // DETAIL_MAX)
+                if parts <= 1: open(os.path.join(OUT, "data", "detail", key + ".json"), "wb").write(blob)
+                else:   # a city square too large for one file (Cloudflare: 25 MiB a file): split by parcel id, id % parts
+                    for n in range(parts):
+                        sub = {k: v for k, v in det.items() if int(k) % parts == n}
+                        json.dump(sub, open(os.path.join(OUT, "data", "detail", f"{key}~{n}.json"), "w"), separators=(",", ":"), ensure_ascii=False)
+                    DETAIL_PARTS[key] = parts
         print(f"level {name}: {len(index)} pieces, {total / 1e6:.1f} MB", flush=True)
         return dict(side=side, tol=tol, pieces=index)
 
@@ -579,7 +592,9 @@ def main():
             srch["t"].append((app or "") + ("|" + adr if adr else ""))
         json.dump(srch, open(os.path.join(OUT, "data", "search.json"), "w"), separators=(",", ":"), ensure_ascii=False)
     else:
-        meta["search_keys"] = write_search_shards(search_rows())
+        # served from Cloudflare (20,000 files, D-29): fewer, larger files (about 3,400 of up to 1 MB, from two letters on)
+        meta["search_keys"] = write_search_shards(search_rows(), 1_000_000, 2) if FULL else write_search_shards(search_rows())
+    if DETAIL_PARTS: meta["detail_parts"] = DETAIL_PARTS
     json.dump(meta, open(os.path.join(OUT, "data", "meta.json"), "w"), separators=(",", ":"))
     here = os.path.dirname(os.path.abspath(__file__))
     # the data's own name: a hash of every data file, so a build whose data has not changed keeps its folder on R2 and

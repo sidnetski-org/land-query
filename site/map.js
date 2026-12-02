@@ -361,7 +361,9 @@ const COUNCIL = {k:'Kāpiti Coast', p:'Porirua', n:'National index'};
 const details = new Map();
 async function select(hit){ selected = hit; draw(); const det = $('detail');
   if(!hit){ det.className = 'empty'; det.textContent = 'Select a parcel on the plan, or search for a legal description or address.'; return; }
-  const key = hit.piece.key; if(!details.has(key)) details.set(key, fetch(DATA + `detail/${key}.json` + V).then(r=>r.json()));
+  // a large city square's panel data is split by parcel id (meta.detail_parts): file key~(id % parts)
+  const parts = (meta.detail_parts || {})[hit.piece.key], key = parts ? `${hit.piece.key}~${((hit.id % parts) + parts) % parts}` : hit.piece.key;
+  if(!details.has(key)) details.set(key, fetch(DATA + `detail/${key}.json` + V).then(r=>r.json()));
   const row = (await details.get(key))[String(hit.id)]; if(!row || selected !== hit) return;
   const r = Object.fromEntries(meta.detail_fields.map((f,i)=>[f, row[i]]));
   // every measure this parcel has, grouped as in the menu; measures it lacks are left out
@@ -427,7 +429,7 @@ const skey = t => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCas
 async function searchList(q){
   if(!meta.search_keys){ if(!search) search = fetch(DATA + 'search.json' + V).then(r=>r.json()).then(s => (s.lt = s.t.map(t => t.toLowerCase()), s)); return search; }
   // whole country: the file for the longest key the typed text starts with
-  const k = skey(q); let key = null; for(let n = Math.min(12, k.length); n >= 3 && !key; n--) if(meta.search_keys.includes(k.slice(0, n))) key = k.slice(0, n);
+  const k = skey(q); let key = null; for(let n = Math.min(12, k.length); n >= 2 && !key; n--) if(meta.search_keys.includes(k.slice(0, n))) key = k.slice(0, n);
   if(!key) return null;
   if(!shards.has(key)) shards.set(key, fetch(DATA + `search/${key}.json` + V).then(r=>r.json()).then(es => ({id: es.map(e=>e[0]), x: es.map(e=>e[1]), y: es.map(e=>e[2]), c: es.map(e=>e[3]), t: es.map(e=>e[4]), lt: es.map(e=>e[4].toLowerCase())})));
   return shards.get(key); }

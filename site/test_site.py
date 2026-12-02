@@ -38,7 +38,7 @@ def test_the_r2_upload_sends_changed_data_once_and_keeps_the_newest_three_builds
     """D-26: every data file under builds/BUILD/ with its type and a year's caching, meta.json last; a build whose data
     is already there sends only meta.json; the newest three complete builds kept, incomplete ones deleted."""
     import tempfile, threading, itertools
-    import upload_r2 as U
+    import upload_s3 as U
     clock = itertools.count(100)
     class Forbidden(Exception):
         response = {"Error": {"Code": "403"}}

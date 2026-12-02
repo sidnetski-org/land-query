@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Build and publish the whole-country map in full (D-29), on Sid's laptop (no Actions, no keys on GitHub):
+#   site/publish_full.sh [--no-build]
+# 1. build (LQ_FULL with the national index; about 35 min), unless --no-build reuses the last build;
+# 2. the data (about 14,000 files) to Cloudflare Workers static assets (service/data-worker/deploy.sh);
+# 3. checks the data answers at its new address before the page points at it;
+# 4. the page (index.html, map.js, earcut.min.js, BUILD.txt; CNAME and .nojekyll kept) to the gh-pages branch of the
+#    public repository, which GitHub Pages serves at landquery.sidnetski.com;
+# 5. waits until the live page names the new build.
+# Paths: LQ (this clone), LQ_NATIONAL (the national index folder), OUT (build folder), PAGES (gh-pages checkout).
+set -euo pipefail
+LQ=${LQ:-$HOME/work/projects/land-query}
+NAT=${LQ_NATIONAL:-$HOME/work/projects/land-query-national}
+OUT=${OUT:-$HOME/work/projects/landquery-build-full}
+PAGES=${PAGES:-$HOME/work/projects/landquery-pages}
+DATA_URL=${LQ_DATA_URL:-https://landquery-data.seal-relay.workers.dev}
+SITE_URL=${SITE_URL:-https://landquery.sidnetski.com}
+gh_auth=(-c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=\$(vault get 'github oauth sidnetski'); }; f")
+
+if [ "${1:-}" != --no-build ]; then
+  cd "$LQ" && git fetch -q origin          # the results branches come from land-query-data
+  rm -rf "$OUT" && mkdir -p "$OUT"
+  ( source "$LQ/.venv/bin/activate"; export LQ_NATIONAL="$NAT" LQ_FULL=1 LQ_DATA_URL="$DATA_URL"
+    python3 "$LQ/site/test_site.py" && python3 "$LQ/site/build_map.py" "$OUT/site" ) > "$OUT/build.log" 2>&1
+fi
+build=$(cat "$OUT/site/BUILD.txt")
+grep -q "builds/$build/" "$OUT/site/index.html" || { echo "the page does not point at builds/$build/"; exit 1; }
+
+"$LQ/service/data-worker/deploy.sh" "$OUT/site"
+for i in $(seq 1 30); do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$DATA_URL/builds/$build/meta.json"); [ "$code" = 200 ] && break; sleep 10
+done
+[ "$code" = 200 ] || { echo "the data is not answering at $DATA_URL/builds/$build/ (HTTP $code): page not changed"; exit 1; }
+acao=$(curl -s -D - -o /dev/null -H "Origin: $SITE_URL" "$DATA_URL/builds/$build/meta.json" | tr -d '\r' | sed -n 's/^access-control-allow-origin: //Ip')
+[ -n "$acao" ] || { echo "the data answers without CORS: the page could not read it; page not changed"; exit 1; }
+
+cd "$PAGES"
+git "${gh_auth[@]}" pull -q --ff-only origin gh-pages
+git rm -rq --ignore-unmatch data
+cp "$OUT/site/index.html" "$OUT/site/map.js" "$OUT/site/earcut.min.js" "$OUT/site/BUILD.txt" .
+[ -f CNAME ] && [ -f .nojekyll ] || { echo "CNAME or .nojekyll missing in the Pages checkout"; exit 1; }
+git add -A
+git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Map: whole country in full, build $build (data on Cloudflare)" || echo "page unchanged"
+git "${gh_auth[@]}" push -q origin gh-pages
+
+for i in $(seq 1 60); do
+  curl -s "$SITE_URL/?nocache=$RANDOM" | grep -q "$build" && { echo "live: $SITE_URL shows build $build"; exit 0; }
+  sleep 10
+done
+echo "pushed, but $SITE_URL does not show build $build after 10 minutes"; exit 1

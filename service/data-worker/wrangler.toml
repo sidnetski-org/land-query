@@ -1,0 +1,11 @@
+# The map's full national data (D-29): plain static files served by Cloudflare Workers static assets (free plan: no
+# card, requests to static assets free and unlimited, cached at the edge; at most 20,000 files of 25 MiB each a
+# version). No code runs. deploy.sh copies one build's data into public/builds/<build>/ and deploys.
+# Exit (D-61): the files are plain static files; any static host or S3 bucket serves the same tree.
+name = "landquery-data"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+not_found_handling = "none"

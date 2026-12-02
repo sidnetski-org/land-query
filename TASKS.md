@@ -18,6 +18,15 @@ Standing priorities:
   5. Both repositories in Sid's nightly backup; exit line in Sid's hosting policy (D-61, done).
   6. ON HOLD (owner, 2026-12-02 23:10). Owner decisions carried over, not decided by Sid: T-126 (paid host, about US$12 a month: owner's yes, Sid's money); T-35 (council contact: drafts only, sent only with the owner's yes).
   7. ON HOLD (owner, 2026-12-02 23:10). The project's review rules kept (fresh-eyes reviews before publishing downloads or serving outside users).
+  8. What lives outside the repositories (chat 20261202T110422Z), 2026-12-03:
+     - [x] Map page: GitHub Pages from the gh-pages branch of sidnetski/land-query, at landquery.sidnetski.com (Porkbun CNAME on Sid's domain). Sid's.
+     - [x] Full national map data: Cloudflare Workers static assets on Sid's free account (no card), replacing the owner's R2 plan; live 3 Dec, build 467d9082cd12ce6d (item 3).
+     - [x] National index release national-2026-11-22-44954071348: copied to land-query-data with hashes checked; a second copy in Sid's B2 backup (~/work/projects/land-query-national).
+     - [x] LINZ Data Service and Stats NZ Datafinder keys: Sid's own Koordinates account (sid@sidnetski.com); GitHub secrets on sidnetski/land-query. The owner's keys are not used.
+     - [x] Results branches (kapiti-, porirua-, tile-results, source-checks, national-pilot): in land-query-data; workflows write there with a deploy key (item 3).
+     - [x] Owner's things left alone: the original aashtonnz/land-query (its Pages site, Actions, R2 bucket plan and keys) is the owner's to archive; nothing of it is used.
+     - [ ] Scheduled jobs: none run anywhere yet (Actions off on both repositories); item 4 turns them on in Sid's repositories, and the weekly map build becomes a laptop job (site/publish_full.sh).
+     - [ ] Artifacts: none needed from the original's Actions runs (the national index came as a release).
 
 ## Waiting on you
 - T-126: Choose a host for the query service so AI agents outside can use it: about US$12 a month on Fly.io (2 GB) recommended, or Hetzner at about €5 with upkeep. Ready: the service over HTTP with a rate limit, and a container that serves the newest published national index. The service review (16 Nov) is done and its serious findings fixed ([findings](docs/findings/2026-11-16-service-review.md)); goes public after the first national publish (T-102). [Proposal](docs/proposals/2026-11-16-hosted-service.md) Raised 2026-11-16.
