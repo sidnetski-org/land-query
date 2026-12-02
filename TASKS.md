@@ -25,8 +25,8 @@ Standing priorities:
      - [x] LINZ Data Service and Stats NZ Datafinder keys: Sid's own Koordinates account (sid@sidnetski.com); GitHub secrets on sidnetski/land-query. The owner's keys are not used.
      - [x] Results branches (kapiti-, porirua-, tile-results, source-checks, national-pilot): in land-query-data; workflows write there with a deploy key (item 3).
      - [x] Owner's things left alone: the original aashtonnz/land-query (its Pages site, Actions, R2 bucket plan and keys) is the owner's to archive; nothing of it is used.
-     - [ ] Scheduled jobs: the weekly map build and publish is a laptop job (site/publish_full.sh, timer Tue 02:20 NZ, service/laptop/; pages.yml removed). Actions still off on both repositories; item 4 turns the results workflows on in Sid's repositories.
-     - [ ] Artifacts: none needed from the original's Actions runs (the national index came as a release).
+     - [x] Scheduled jobs: all Sid's. Weekly map build and publish is a laptop job (site/publish_full.sh, timer Tue 02:20 NZ); the national publish runs on the laptop (national_publish.sh, D-30); the results workflows are on in sidnetski/land-query (item 4, 3 Dec). national.yml is turned on before its 2027-01-03 run.
+     - [x] Artifacts: none needed from the original's Actions runs (the national index came as a release).
 
 ## Waiting on you
 - T-126: Choose a host for the query service so AI agents outside can use it: about US$12 a month on Fly.io (2 GB) recommended, or Hetzner at about €5 with upkeep. Ready: the service over HTTP with a rate limit, and a container that serves the newest published national index. The service review (16 Nov) is done and its serious findings fixed ([findings](docs/findings/2026-11-16-service-review.md)); goes public after the first national publish (T-102). [Proposal](docs/proposals/2026-11-16-hosted-service.md) Raised 2026-11-16.
