@@ -46,6 +46,8 @@ const [bx0, by0, bx1, by1] = meta.bounds;
 // subantarctic islands are there to pan to, but framing them all leaves the country a small shape in the sea)
 function fit(){ const [fx0, fy0, fx1, fy1] = meta.fit || [bx0+15000, by0+15000, bx1-15000, by1-15000];
   view.cx = (fx0+fx1)/2; view.cy = (fy0+fy1)/2; view.s = Math.min(W/(fx1-fx0), H/(fy1-fy0)); }
+// zooming out stops once the whole country, outlying islands too, fits the screen (owner, 2026-12-02)
+const minScale = () => Math.min(0.002, 0.9 * Math.min(W/(bx1-bx0), H/(by1-by0)));
 const sx = x => W/2 + (x-view.cx)*view.s, sy = y => H/2 - (y-view.cy)*view.s;
 function resize(){ const r = canvas.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio||1); W = r.width; H = r.height;
   for(const c of [canvas, over]){ c.width = Math.round(W*dpr); c.height = Math.round(H*dpr); }
@@ -385,7 +387,7 @@ canvas.addEventListener('pointermove', e => { if(!drag || pinch) return; const d
   view.cx = drag.cx - dx/view.s; view.cy = drag.cy + dy/view.s; draw(); });
 canvas.addEventListener('pointerup', async e => { if(drag && !moved){ const r = canvas.getBoundingClientRect(), px = e.clientX-r.left, py = e.clientY-r.top;
   select(await pickAt(view.cx + (px-W/2)/view.s, view.cy - (py-H/2)/view.s)); } drag = null; });
-function zoomAt(f, px, py){ touched = true; const wx = view.cx + (px-W/2)/view.s, wy = view.cy - (py-H/2)/view.s; view.s = Math.max(0.002, Math.min(8, view.s*f));
+function zoomAt(f, px, py){ touched = true; const wx = view.cx + (px-W/2)/view.s, wy = view.cy - (py-H/2)/view.s; view.s = Math.max(minScale(), Math.min(8, view.s*f));
   view.cx = wx - (px-W/2)/view.s; view.cy = wy + (py-H/2)/view.s; draw(); }
 canvas.addEventListener('wheel', e => { e.preventDefault(); const r = canvas.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY*0.0015), e.clientX-r.left, e.clientY-r.top); }, {passive:false});
 canvas.addEventListener('touchstart', e => { if(e.touches.length === 2){ const [a,b] = e.touches; pinch = {d: Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY)}; } }, {passive:true});
