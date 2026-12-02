@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Land Query: facts about every land parcel in New Zealand, from public data.">
+<title>Land Query</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,600;112,800&family=Public+Sans:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a survey plan sheet. Narrow reading column for the story, a full-width plan (map + schedule) in the middle. */
+:root{
+  --paper:#f3f5f2; --sheet:#ffffff; --sea:#000000; --land:#f2df8f; --novalue:#a9b3ae; --ink:#15211d; --muted:#5b6a64; --rule:#d5ddd8;
+  --accent:#0f6b5f; --accent-soft:#d9ece7; --mark:#c2410c; --lowland:#2f6f9f; --highland:#b45309;
+  --display:"Archivo","Arial Narrow",system-ui,sans-serif; --body:"Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --paper:#0f1513; --sheet:#151d1a; --sea:#000000; --land:#6a5f2c; --novalue:#7d8a84; --ink:#e3ebe7; --muted:#93a39c; --rule:#2a3631;
+  --accent:#4fb8a6; --accent-soft:#163430; --mark:#fb923c; --lowland:#6aaee0; --highland:#f0a650; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --paper:#0f1513; --sheet:#151d1a; --sea:#000000; --land:#6a5f2c; --novalue:#7d8a84; --ink:#e3ebe7; --muted:#93a39c; --rule:#2a3631;
+  --accent:#4fb8a6; --accent-soft:#163430; --mark:#fb923c; --lowland:#6aaee0; --highland:#f0a650; color-scheme:dark }
+html,body{background:var(--paper);color:var(--ink)}
+body{font-family:var(--body);font-size:16px;line-height:1.55;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 48px}
+.wrap{max-width:1180px;margin:0 auto}
+.read{max-width:68ch}
+h1,h2,h3{font-family:var(--display);font-stretch:112%;text-wrap:balance;margin:0}
+h1{font-weight:800;font-size:clamp(2.2rem,5vw,3.6rem);letter-spacing:-.01em;line-height:1.02}
+h2{font-weight:800;font-size:1.6rem;letter-spacing:-.005em}
+h3{font-weight:600;font-size:1.05rem}
+p{margin:0}
+.label{font-family:var(--mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header.top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;padding-block:20px;border-bottom:1px solid var(--rule)}
+.hero{display:grid;gap:18px;padding-block:40px 28px}
+.hero p.lede{font-size:1.15rem;max-width:62ch}
+.councils{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:8px}
+.council{background:var(--sheet);border:1px solid var(--rule);padding:18px 20px;display:grid;gap:10px}
+.council .figs{display:flex;gap:22px;flex-wrap:wrap}
+.fig{display:grid}
+.fig b{font-family:var(--mono);font-size:1.45rem;font-weight:600;font-variant-numeric:tabular-nums}
+.fig span{font-size:.8rem;color:var(--muted)}
+section{padding-block:36px;border-top:1px solid var(--rule)}
+section > .read{display:grid;gap:12px}
+/* plan */
+.plan{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;margin-top:18px}
+@media (max-width:860px){.plan{grid-template-columns:minmax(0,1fr)}}
+.controls{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-top:14px}
+.controls label{display:grid;gap:4px;font-size:.8rem;color:var(--muted)}
+select,input[type=search]{font:inherit;font-size:.95rem;color:var(--ink);background:var(--sheet);border:1px solid var(--rule);padding:7px 10px;border-radius:4px;min-width:0}
+input[type=search]{width:min(320px,100%)}
+select#colour{max-width:min(440px,100%)}
+.mapbox{position:relative;background:var(--sheet);border:1px solid var(--rule);min-width:0}
+canvas#map{display:block;width:100%;height:clamp(420px,70vh,720px);touch-action:none;cursor:crosshair}
+.canvaswrap{position:relative}
+.canvaswrap .layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.legend{position:absolute;left:10px;bottom:10px;background:color-mix(in srgb,var(--sheet) 88%,transparent);border:1px solid var(--rule);padding:8px 10px;display:grid;gap:4px;font-size:.75rem;max-width:calc(100% - 76px)}
+.legend .bar{height:8px;width:180px;max-width:100%;border-radius:2px}
+.legend .keys{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--muted)}
+.legend .keys i{display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
+.legend .ends{display:flex;justify-content:space-between;font-family:var(--mono);font-size:.7rem;color:var(--muted)}
+.zoomhint{position:absolute;right:10px;top:10px;font-size:.72rem;color:var(--muted);background:color-mix(in srgb,var(--sheet) 85%,transparent);padding:3px 6px}
+.zoombtns{position:absolute;right:10px;bottom:10px;display:grid;gap:4px}
+.zoombtns button{font:600 1rem var(--mono);width:34px;height:34px;border:1px solid var(--rule);background:var(--sheet);color:var(--ink);border-radius:4px;cursor:pointer;display:grid;place-items:center;padding:0}
+/* full screen: the map alone, edge to edge (browser full screen, or a fixed layer where that is not offered, as on iPhone) */
+.canvaswrap:fullscreen,.canvaswrap.full{position:fixed;inset:0;z-index:1000;margin:0;border:0;background:var(--sea);width:100vw;height:100dvh}
+.canvaswrap:fullscreen canvas#map,.canvaswrap.full canvas#map{height:100dvh}
+.canvaswrap:fullscreen .zoombtns,.canvaswrap.full .zoombtns{right:max(10px,env(safe-area-inset-right,0px));bottom:max(10px,env(safe-area-inset-bottom,0px))}
+.canvaswrap:fullscreen .legend,.canvaswrap.full .legend{left:max(10px,env(safe-area-inset-left,0px));bottom:max(10px,env(safe-area-inset-bottom,0px))}
+body.mapfull{overflow:hidden}
+.panel{background:var(--sheet);border:1px solid var(--rule);padding:16px 18px;display:grid;gap:12px;align-content:start;min-width:0}
+.panel dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;margin:0;font-size:.9rem}
+.panel dt{color:var(--muted)}
+.panel dt.grp{grid-column:1/-1;margin-top:8px;font-family:var(--mono);font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.panel dt.grp + dd{display:none}
+.panel dd{margin:0;font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;max-width:14ch;overflow-wrap:anywhere}
+.panel dd.note{grid-column:1/-1;white-space:normal;max-width:none;text-align:left;font-family:inherit;font-size:.78rem;color:var(--muted);margin-top:-2px}
+.panel .empty{color:var(--muted);font-size:.9rem}
+.results{display:grid;gap:2px;max-height:220px;overflow:auto;border-top:1px solid var(--rule);padding-top:8px}
+.results button{all:unset;cursor:pointer;padding:5px 6px;border-radius:3px;font-size:.88rem;display:flex;justify-content:space-between;gap:8px}
+.results button:hover,.results button:focus-visible{background:var(--accent-soft)}
+.results .c{font-family:var(--mono);font-size:.72rem;color:var(--muted)}
+.pill{display:inline-block;font-family:var(--mono);font-size:.7rem;padding:2px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);letter-spacing:.03em}
+.pill.held{background:transparent;border:1px solid var(--rule);color:var(--muted)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;margin-top:16px}
+.col{background:var(--sheet);border:1px solid var(--rule);padding:16px 18px;display:grid;gap:8px;align-content:start}
+.col ul{margin:0;padding-left:1.1em;display:grid;gap:4px;font-size:.92rem}
+.steps{display:grid;gap:14px;margin-top:14px;counter-reset:s}
+.steps li{list-style:none;display:grid;grid-template-columns:2.2rem 1fr;gap:8px}
+.steps li::before{counter-increment:s;content:counter(s);font-family:var(--mono);font-weight:600;color:var(--accent)}
+.steps ol{margin:0;padding:0}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.06em}
+.tablewrap{overflow-x:auto;margin-top:14px;background:var(--sheet);border:1px solid var(--rule)}
+footer{padding-block:28px;color:var(--muted);font-size:.85rem;border-top:1px solid var(--rule);display:grid;gap:6px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+<header class="top">
+  <div class="label">Land Query · parcel facts from public data</div>
+  <div class="label mono">NZTM2000 · NZVD2016 · 9 Nov 2026</div>
+</header>
+
+<div class="hero">
+  <h1>Every land parcel in New Zealand, measured from public data.</h1>
+  <p class="lede">Land Query compiles the facts about each land parcel from public sources: LINZ titles and survey, 1 m LiDAR, and council planning and asset layers. Each value records its source, licence and fetch time. The aim is to answer questions across a whole district, such as "which flat, sewered residential sections are big enough to subdivide?", in seconds rather than by checking parcels one at a time. The national index covers every parcel in the country from LINZ data, with district plan zones and flood and coastal hazard areas from the councils that publish them under an open licence. Kāpiti Coast and Porirua are compiled in full with council data, and any parcel can get a full report on request.</p>
+  <div class="councils" id="councils"></div>
+</div>
+
+<section id="explore">
+  <div class="read">
+    <div class="label">Explore</div>
+    <h2>The parcel plan</h2>
+    <p>Every land parcel in New Zealand, coloured by the measure you choose. Zoomed out, each patch of colour blends the parcels under it by their area; zoom in and the individual sections appear. Kāpiti Coast and Porirua show the full council builds; the rest of the country shows the national index. Search by legal description or address (for example <span class="mono">Lot 12 DP 45678</span>), and select a parcel to see its values. Only columns whose sources are licensed for reuse on the dataset itself are shown. District plan zones, and flood and coastal hazard areas, are shown for the councils that publish them under an open licence (listed below), each with what it is; a hazard share shows where that council has drawn its line, not risk, and is not comparable between councils. Other councils' zones, hazards and buildings stay hidden until they confirm their licences in writing.</p>
+  </div>
+  <div class="controls">
+    <label for="search">Search legal description or address
+      <input id="search" type="search" placeholder="Lot 3 DP 337497" autocomplete="off"></label>
+    <label for="colour">Colour by
+      <select id="colour"><option value="ground_mean_m">Mean ground height</option></select></label>
+    <label for="council">Show
+      <select id="council">
+        <option value="all">Everything</option>
+        <option value="k">Kāpiti Coast</option>
+        <option value="p">Porirua</option>
+        <option value="n">National index (everything outside Kāpiti Coast and Porirua)</option>
+      </select></label>
+  </div>
+  <div class="plan">
+    <div class="mapbox">
+      <div class="canvaswrap" id="mapfull"><canvas id="map" aria-label="Map of parcels, coloured by the selected measure"></canvas>
+      <canvas id="over" class="layer" aria-hidden="true"></canvas>
+      <div class="legend" id="legend"></div>
+      <div class="zoombtns"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zreset" aria-label="Show everything">⤢</button><button id="zfull" aria-label="Full screen" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M1.5 5.5v-4h4M10.5 1.5h4v4M14.5 10.5v4h-4M5.5 14.5h-4v-4"/></svg></button></div></div>
+      <div class="label" style="padding:6px 10px;border-top:1px solid var(--rule)">Drag to pan · scroll, pinch or use the buttons to zoom · select a parcel for its values</div>
+      <div class="label" id="natstatus" style="padding:0 10px 6px">Loading the map…</div>
+    </div>
+    <aside class="panel" id="panel">
+      <div class="label">Selected parcel</div>
+      <div id="detail" class="empty">Select a parcel on the plan, or search for a legal description or address.</div>
+      <div id="results" class="results" hidden></div>
+    </aside>
+  </div>
+</section>
+
+<section id="national">
+  <div class="read">
+    <div class="label">Nationwide</div>
+    <h2>Any parcel in the country, in about a minute</h2>
+    <p>Beyond the two councils, Land Query works from national LINZ data alone: parcels, titles, building outlines, addresses, the coastline, and the national 1 m LiDAR, whose surveys run from 2008 to 2026. It comes in two parts. A national index holds every parcel for area searches. A full report for one parcel is computed when someone asks for it.</p>
+  </div>
+  <div class="cols">
+    <div class="col"><h3>National index</h3><span class="pill">published</span>
+      <ul><li>Every parcel in New Zealand: about 2.47 million, rebuilt monthly in about two hours, free</li><li>Area, shape, titles, easements, buildings, address, road frontage, distance to the coast</li><li>Ground height, slope and catchment from the 10 m national ground model</li><li>District plan zones from 13 councils, flood areas from 5 and coastal hazard areas from 3, where published under an open licence</li><li>Matches the separately built Kāpiti results on area (within 0.5 m²) for all but 7 of 27,227 shared parcels, and on title count for all but 1</li></ul></div>
+    <div class="col"><h3>Parcel report</h3><span class="pill">working</span>
+      <ul><li>Any parcel by LINZ parcel number or address</li><li>The full 1 m analysis: slope, sun, outlook, roof, earthworks, water flow</li><li>Names the LiDAR survey used, with its dates</li><li>Tried in Paraparaumu, Christchurch and Auckland</li></ul></div>
+    <div class="col"><h3>Not in the national data</h3><span class="pill held">council by council</span>
+      <ul><li>Zoning and hazard maps from councils without an open licence on the dataset</li><li>Overlays, three waters</li><li>Added per council once its licence is confirmed</li></ul></div>
+  </div>
+</section>
+
+<section id="contents">
+  <div class="read">
+    <div class="label">What's in a parcel row</div>
+    <h2>About a hundred facts per parcel</h2>
+    <p>Each row is one LINZ primary parcel. Roads and water parcels are left out. Values are published, derived exactly from published data, or modelled, and each column says which. An empty value is never a measured 0. It means not mapped, not measured, or outside the source's coverage, as each column's notes say.</p>
+  </div>
+  <div class="cols">
+    <div class="col"><h3>Title and survey</h3><span class="pill">public</span>
+      <ul><li>Legal description, area, parcel intent</li><li>Number of titles, easements, covenants</li><li>Share inside the district <span class="pill held">held</span></li></ul></div>
+    <div class="col"><h3>Terrain (1 m LiDAR)</h3><span class="pill">public</span>
+      <ul><li>Ground height (min, mean, max) and slope</li><li>Overland flow paths and upslope area</li><li>Whole-river catchment on a 10 m grid</li><li>Ground change 2021 → 2025 (Kāpiti)</li></ul></div>
+    <div class="col"><h3>Three waters (Kāpiti)</h3><span class="pill">public</span>
+      <ul><li>Nearest wastewater manhole: distance, invert, head</li><li>Nearest sewer: material, size, year, condition</li><li>Nearest water main: distance, size, type</li><li>Not for Porirua: Wellington Water's licence bars commercial use</li></ul></div>
+    <div class="col"><h3>Planning and hazards</h3><span class="pill">partly public</span>
+      <ul><li>District plan zones: 13 councils that publish them openly; the rest held</li><li>Flood and coastal hazard areas: 6 councils; the rest held</li><li>Tsunami, fault, liquefaction <span class="pill held">held</span></li><li>Heritage, notable trees, natural areas</li><li>Buildings, open ground, sun, roofs, earthworks</li></ul></div>
+  </div>
+</section>
+
+<section id="checks">
+  <div class="read">
+    <div class="label">How it's checked</div>
+    <h2>Every number has to survive a fresh pair of eyes</h2>
+    <p>The pipeline refuses to publish a run that is partial, built from a failed source, or that breaks a column's stated rule. Each finished stage is then reviewed by a reviewer who did not build it, working from the code and data alone. After a serious finding is fixed, the work is reviewed again, until a review finds nothing serious.</p>
+  </div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Check</th><th>What it catches</th><th>Example it caught</th></tr></thead>
+    <tbody>
+      <tr><td>Independent recomputation</td><td>Values that are wrong, not just inconsistent</td><td>Porirua's gas pipeline corridor read as 7.05 km² for 0.667 km²; 206 parcels were wrongly inside it</td></tr>
+      <tr><td>Boundary from three sources</td><td>Parcels wrongly in or out of a district</td><td>349 Kāpiti parcels lay outside the district; later, one wholly inside had been dropped</td></tr>
+      <tr><td>"Empty never means 0"</td><td>Missing data read as a finding</td><td>Islands without building outlines read as having no buildings</td></tr>
+      <tr><td>Mutation testing</td><td>Tests that pass on broken code</td><td>Each fix is checked by breaking it on purpose and confirming a test fails</td></tr>
+      <tr><td>Publishing checks</td><td>A run that would publish gaps or mixed inputs</td><td>A failed LiDAR download stopped a district rebuild from publishing</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="sources">
+  <div class="read">
+    <div class="label">Sources and licences</div>
+    <h2>Where it comes from</h2>
+  </div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Source</th><th>Used for</th><th>Licence</th></tr></thead>
+    <tbody>
+      <tr><td>LINZ: NZ Primary Parcels, titles, non-primary parcels</td><td>Parcels, titles, easements</td><td>CC BY 4.0</td></tr>
+      <tr><td>LINZ: building outlines, addresses and coastline (public ArcGIS services)</td><td>National index and parcel reports</td><td>CC BY 4.0</td></tr>
+      <tr><td>LINZ: NZ Lake Polygons (Topo, 1:50k), and river and stream bed parcels</td><td>Water on the map</td><td>CC BY 4.0</td></tr>
+      <tr><td>LINZ: LiDAR (Kāpiti 2021 and 2024–25, Porirua 2023) and the national 1 m DEM and DSM</td><td>Terrain, flow, catchments, sea mask</td><td>CC BY 4.0</td></tr>
+      <tr><td>Kāpiti Coast District Council</td><td>Zones, overlays, flood models, three waters, building outlines</td><td>CC BY 4.0, some on the dataset, some by portal statement (to confirm)</td></tr>
+      <tr><td>Porirua City Council</td><td>District Plan 2025 layers, building footprints, parcel copy</td><td>Portal statement (to confirm)</td></tr>
+      <tr><td>Greater Wellington Regional Council and Stats NZ</td><td>Liquefaction, slope failure, district boundaries</td><td>CC BY 4.0 statements</td></tr>
+      <tr><td>District plan zones: Christchurch City, Far North, New Plymouth, Hastings, Marlborough, Gisborne, Western Bay of Plenty, Waipā, Taupō, Manawatū, Tararua and South Waikato district councils, and Upper Hutt City Council (each council's own layer; South Waikato's may not be used for legal disputes)</td><td>Zone class on the map</td><td>CC BY 4.0, stated on each council's dataset</td></tr>
+      <tr><td>Flood and coastal hazard areas: Christchurch City, Taupō, Gisborne, Waipā, Far North and Nelson City councils (each council's own mapped area, named with the parcel)</td><td>Flood and coastal hazard shares on the map</td><td>CC BY 4.0, stated on each council's dataset</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="status">
+  <div class="read">
+    <div class="label">Status</div>
+    <h2>Two councils in full, the whole country indexed</h2>
+    <ol class="steps">
+      <li><div><b>Kāpiti Coast District.</b> 27,284 parcels, about 105 columns, eleven reviews.</div></li>
+      <li><div><b>Porirua City.</b> 21,954 parcels, 94 columns on the District Plan 2025, four reviews.</div></li>
+      <li><div><b>National index.</b> Every parcel in New Zealand, 2,469,407 parcels, with zoning from 13 councils and hazard areas from 7; published 22 Nov 2026 and rebuilt monthly.</div></li>
+      <li><div><b>Parcel report.</b> Any parcel in New Zealand on request, in about a minute.</div></li>
+      <li><div><b>Monthly.</b> Once published, the national index is rebuilt each month from LINZ's latest data and published when it matches the last one.</div></li>
+      <li><div><b>Licences.</b> Written confirmation from the other councils opens their zoning and hazard columns, starting with Auckland and Wellington City.</div></li>
+    </ol>
+  </div>
+</section>
+
+<footer class="read">
+  <div id="runs" class="mono"></div>
+  <div>Contains LINZ data (CC BY 4.0), Kāpiti Coast District Council data (CC BY 4.0), Porirua City Council data, Greater Wellington Regional Council data, and zoning and hazard data from the councils listed under Sources (CC BY 4.0). Derived and modelled values are estimates from public data; check against the sources before relying on them.</div>
+</footer>
+</div>
+
+<script src="earcut.min.js"></script>
+<script>window.LQ_BUILD = "47fa0db759bad4db";</script>
+<script src="map.js?v=20261202085628"></script>
+</body>
+</html>
