@@ -1,0 +1,12 @@
+# Free land-query service (T-26; docs/proposals/2026-12-03-free-query-service.md). Free plan, no card.
+# The data files are static assets read only by the Worker (run_worker_first): nothing in public/ is served directly.
+# deploy.sh copies build_cells.py's output into public/ and deploys. Not public until its fresh-eyes review.
+name = "landquery-mcp"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
