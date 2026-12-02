@@ -31,12 +31,16 @@ mcp = MCPServer(
 
 def _call(f, *a, **k):
     """A tool's result, or {"error": ...}: a clear message for a bad request, a plain one for anything unexpected (the
-    details stay in the server's log)."""
+    details stay in the server's log; review follow-up, 3 Dec: any other exception reached the caller with its text)."""
+    import logging
     try: return f(*a, **k)
     except QueryError as e: return {"error": str(e)}
     except (TypeError, ValueError, OverflowError, AttributeError) as e:
-        import logging; logging.getLogger("land-query").warning("bad request: %r", e)
+        logging.getLogger("land-query").warning("bad request: %r", e)
         return {"error": "the request could not be read: check each argument's type against the tool's description"}
+    except Exception:
+        logging.getLogger("land-query").exception("unexpected error in %s", getattr(f, "__name__", f))
+        return {"error": "the service could not answer this request: try again later"}
 
 
 @mcp.tool(description="What the data is, which build it comes from, the audience mode and licence notes.")
@@ -77,7 +81,8 @@ class RateLimit:
     """ASGI middleware: at most `per_minute` requests a minute from one address (a token bucket) and one at a time (so
     one client cannot keep the database busy: each request holds it at most QUERY_SECONDS), and /health for the
     host's checks. Behind a proxy that appends the caller's address to X-Forwarded-For, LANDQ_TRUST_PROXY=1 takes the
-    right-most entry, the one the proxy added; the others are the caller's own to invent (service review, 16 Nov)."""
+    right-most entry, the one the proxy added; the others are the caller's own to invent (service review, 16 Nov).
+    An IPv6 caller is limited by its /64, the block one host is usually given (review follow-up, 3 Dec)."""
     MAX_ADDRESSES = 100_000
 
     def __init__(self, app, per_minute=60, trust_proxy=False):
@@ -86,10 +91,23 @@ class RateLimit:
         self.cap, self.buckets, self.busy = float(per_minute), collections.OrderedDict(), set()
 
     def client(self, scope):
+        return self._key(self._address(scope))
+
+    def _address(self, scope):
         if self.trust:   # the proxy's entry is the last of the last header line: earlier lines can be the caller's own
             xff = [v for k, v in scope.get("headers", []) if k == b"x-forwarded-for"]
             if xff: return xff[-1].decode("latin-1").split(",")[-1].strip()
         return (scope.get("client") or ("?",))[0]
+
+    @staticmethod
+    def _key(address):
+        """IPv4: the address itself; IPv6: its /64 (one host can change the rest at will); anything else as given."""
+        import ipaddress
+        try: ip = ipaddress.ip_address(address.strip("[]"))
+        except ValueError: return address
+        if ip.version == 4: return str(ip)
+        if ip.ipv4_mapped: return str(ip.ipv4_mapped)   # an IPv4 caller seen through an IPv6 socket
+        return str(ipaddress.IPv6Network((int(ip) >> 64 << 64, 64)))
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http": return await self.app(scope, receive, send)

@@ -162,7 +162,13 @@ class LandQuery:
         told the service is busy instead of queueing behind slow requests (service review, 16 Nov)."""
         if not self._lock.acquire(timeout=QUERY_SECONDS):
             raise QueryError("the service is busy with other queries: retry in a few seconds")
-        timer = threading.Timer(QUERY_SECONDS, self.db.interrupt); timer.start()
+        # the interrupt lands only while this request holds the database: a timer already firing when the request
+        # ends (cancel cannot stop it) must not interrupt the next request's query (review follow-up, 3 Dec)
+        guard, done = threading.Lock(), []
+        def stop():
+            with guard:
+                if not done: self.db.interrupt()
+        timer = threading.Timer(QUERY_SECONDS, stop); timer.start()
         try:
             out = []
             for sql, params, names in statements:
@@ -175,11 +181,12 @@ class LandQuery:
                 raise QueryError(f"query took longer than {QUERY_SECONDS} s: narrow it") from None
             raise QueryError("the query could not be run: check each condition's column, op and value type") from None
         finally:
+            with guard: done.append(True)
             timer.cancel(); self._lock.release()
 
     def inverse_query(self, qid):
         if not os.path.exists(os.path.join(self.dir, "inverse_queries.json")): raise QueryError("no precomputed queries for these results")
-        iq = json.load(open(os.path.join(self.dir, "inverse_queries.json")))
+        with open(os.path.join(self.dir, "inverse_queries.json")) as fh: iq = json.load(fh)
         q = next((x for x in iq["queries"] if x["id"] == qid), None)
         if q is None: raise QueryError(f"unknown query {qid!r}; available: {[x['id'] for x in iq['queries']]}")
         used = {k for r in q["rows"] for k in r if k not in ("unit_id", "appellation", "block_id", "sources")}

@@ -512,6 +512,86 @@ def test_parcel_refuses_ids_that_are_not_whole_numbers():
     assert lq.parcel(unit_id=1.0)["total"] == 1 and lq.parcel(unit_id="2")["total"] == 1
 
 
+def test_ipv6_callers_are_limited_by_their_64():
+    """Review follow-up, 3 Dec: one IPv6 host is usually given a /64 and can take a new address in it for each request,
+    so the limit counted per address never held it. IPv4 stays per address."""
+    import asyncio
+    os.environ.setdefault("LANDQ_RESULTS", fixture())
+    import server
+    async def app(scope, receive, send): await server.RateLimit._send(send, 200, b"ok")
+    rl = server.RateLimit(app, per_minute=2)
+    def call(ip):
+        sent = []
+        async def send(m): sent.append(m)
+        asyncio.run(rl(dict(type="http", path="/mcp", headers=[], client=(ip, 1)), None, send))
+        return sent[0]["status"]
+    assert [call(f"2001:db8:1:2::{i:x}") for i in range(1, 4)] == [200, 200, 429]   # one /64, new address each time
+    assert call("2001:db8:1:3::1") == 200                                           # the next /64 is another caller
+    assert [call(f"9.9.9.{i}") for i in range(3)] == [200, 200, 200]                 # IPv4: each address its own
+    assert "2001:db8:1:2::/64" in rl.buckets and "9.9.9.0" in rl.buckets
+
+
+def test_a_late_timer_does_not_interrupt_the_next_request():
+    """Review follow-up, 3 Dec: the deadline timer could fire just as a request finished (cancel cannot stop a timer
+    already running) and interrupt the next request's query, which then wrongly reported a timeout."""
+    import threading, landquery as LQm
+    timers, interrupts = [], []
+    class Timer:   # holds the deadline callback so the test can fire it when it likes
+        def __init__(self, seconds, fn): self.fn = fn; timers.append(self)
+        def start(self): pass
+        def cancel(self): pass
+    class Result:
+        description = [("n",)]
+        def fetchall(self): return [(1,)]
+    class DB:
+        def execute(self, sql, params): return Result()
+        def interrupt(self): interrupts.append(1)
+    lq = LandQuery.__new__(LandQuery); lq._lock, lq.db = threading.Lock(), DB()
+    keep = LQm.threading.Timer; LQm.threading.Timer = Timer
+    try:
+        assert lq._run("SELECT 1", []) == [(1,)]
+        timers[-1].fn()                                  # fires after the request has let the database go
+        assert interrupts == [], "a finished request's timer interrupted the database"
+        DB.execute = lambda self, sql, params: (timers[-1].fn(), Result())[1]   # fires while the request holds it
+        lq._run("SELECT 1", [])
+        assert interrupts == [1]
+    finally: LQm.threading.Timer = keep
+
+
+def test_unexpected_errors_reach_the_caller_as_a_plain_message():
+    """Review follow-up, 3 Dec: an exception other than a bad request (a bug, a missing file) reached the caller with
+    its text, which can name paths and internals; it is now a plain message, with the detail in the server's log."""
+    import logging
+    os.environ.setdefault("LANDQ_RESULTS", fixture())
+    import server
+    logged = []
+    class Catch(logging.Handler):
+        def emit(self, record): logged.append(record)
+    h = Catch(); logging.getLogger("land-query").addHandler(h)
+    def broken(): raise RuntimeError("secret detail /srv/results/units.parquet")
+    try: out = server._call(broken)
+    finally: logging.getLogger("land-query").removeHandler(h)
+    assert set(out) == {"error"} and "secret" not in out["error"] and "parquet" not in out["error"]
+    assert any(r.exc_info and "secret detail" in str(r.exc_info[1]) for r in logged)
+    assert server._call(lambda: 1 / 0)["error"] == out["error"]
+
+
+def test_precomputed_queries_file_is_closed():
+    """Review follow-up, 3 Dec: inverse_query left inverse_queries.json open (closed only when collected)."""
+    import landquery as LQm
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "inverse_queries.json"), "w") as fh:
+        json.dump(dict(queries=[dict(id="Q1", name="n", question="q", sql="s", count=0, provenance={}, rows=[])]), fh)
+    lq = LandQuery.__new__(LandQuery)
+    lq.dir, lq.audience, lq.sources, lq.withheld, lq.meta, lq.run = d, "internal", {}, [], {}, None
+    opened = []
+    def tracking_open(*a, **k): f = open(*a, **k); opened.append(f); return f
+    LQm.open = tracking_open   # the module's name for open, ahead of the builtin
+    try: assert lq.inverse_query("Q1")["count"] == 0
+    finally: del LQm.open
+    assert opened and all(f.closed for f in opened)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)
