@@ -31,3 +31,15 @@ Both need a card: owner's call (hosting policy: no post-billed services).
 2. Worker: MCP over HTTP (`about`, `columns`, `parcel`, `search` with the limits above), same answers as
    service/landquery.py on a test set (compare both on 200 random parcels and 50 boxes).
 3. Fresh-eyes review, then public.
+
+## Built 2026-12-03 (service/free/, not deployed)
+- build_cells.py: 9,979 cells of at most 700 parcels (largest 0.58 MiB), 12,259 files in all, 4 minutes on the laptop.
+- worker/src/index.js: MCP over HTTP; a search reads at most 8 cells. In central Auckland that is a box of about
+  600 m across (161 parcels over 500 m2 in it); a 1.2 km box there is refused with a message to use a smaller one.
+- test_free.py: the Worker's answers equal landquery.py's on 200 random parcels, appellations and 90 boxes with filters
+  (0 differences, two seeds), plus the refusal of a search without a box.
+- Local timings: 30-50 ms a request including the file reads. CPU time on Cloudflare (10 ms on the free plan) can only be
+  measured once deployed (wrangler tail): first thing to check after the review; if over, lower the cell size or the
+  8-cell limit.
+- deploy.sh refuses unless LQ_FREE_DEPLOY=yes (set by hand after the review).
+Left: the fresh-eyes review; then deploy, measure CPU, add to the weekly publish (site/publish_full.sh).
