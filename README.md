@@ -78,7 +78,7 @@ python3 compile_tile.py data && python3 inverse_queries.py data
 Set `TILE_XMIN` and `TILE_YMIN` (NZTM2000, metres) to choose another tile. Or run it on GitHub:
 
 ```bash
-gh api -X POST repos/aashtonnz/land-query/actions/workflows/tile.yml/dispatches -f ref=main \
+gh api -X POST repos/sidnetski/land-query/actions/workflows/tile.yml/dispatches -f ref=main \
   -f 'inputs[xmin]=1769000' -f 'inputs[ymin]=5468400'
 ```
 

@@ -1,4 +1,6 @@
-# Spending log (D-28)
+# Spending log (D-28, D-29)
+
+Since 2 Dec 2026 (D-29) the project is Sid's: costs come from Sid's own budget under the laptop's money rules (no debts, nothing billed after use), replacing the owner's US$5 weekly cap below. Keep logging every estimate and actual here.
 
 The cap is **US$5 a week** across every paid service, Monday to Sunday, New Zealand time. Before anything that could cost money, the agent writes its estimate here; afterwards it writes the actual cost. Nothing starts that would take the week over the cap, or that has no fixed upper cost.
 

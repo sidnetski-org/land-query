@@ -1,10 +1,10 @@
 # Tasks
 
-Last updated: 2026-11-19 (Pacific/Auckland)
+Last updated: 2026-12-02 (Pacific/Auckland)
 Follows: task board v1.10 (ai-working-practices), changelog to entry 35
 
 Standing priorities:
-- Costs: land-query is public (D-24), so its GitHub Actions runs are free; R2 holds the map data within its free allowance (D-26), and an unchanged map uploads one file. The owner's GitHub account was locked on 16 Nov for an unpaid balance of about US$56 (the US$4 Pro subscription once the student coupon expired, and Actions usage this month, mostly other private repositories and land-query's runs before it went public); nothing runs until it is cleared (T-127). The account was unlocked by 21 Nov. Agents keep to a cap of US$5 a week across all paid services, estimating each cost first and logging it in [`docs/SPENDING.md`](docs/SPENDING.md) (D-28).
+- Costs (D-29): the project is Sid's; costs come from Sid's own budget (no debts, nothing billed after use), logged in [`docs/SPENDING.md`](docs/SPENDING.md). Actions on the public repository are free; Sid's GitHub account has no payment method, so nothing can bill. Map data: GitHub Pages now (preview); full detail planned on Sid's B2 (no R2).
 - Do not contact external people or organisations.
 - Keep what exists (the pipeline, tested on one tile) clearly distinct from what is planned. Scope per D-12.
 - Risk list: [`RISKS.md`](RISKS.md) | Decision log: [`DECISIONS.md`](DECISIONS.md) | Plan details: [`PLAN.md`](PLAN.md) | Sources: [`SOURCES.md`](SOURCES.md)
@@ -12,16 +12,14 @@ Standing priorities:
 ## Doing (at most 3)
 - T-130: Handover to Sid (sidnetski), from chat 20261202T093048Z; in order:
   1. Whole country on the map, labelled "preview, not yet reviewed" until a review (national index copied from the original release, hashes checked; map at https://landquery.sidnetski.com).
-  2. Board, AGENTS.md and decisions updated for the move: the cost rule (D-28) follows Sid's own money and accounts; owner-account items closed or replaced (T-129 R2 -> B2 behind a free Worker; T-127 owner's Actions budget -> Sid's account budget).
+  2. DONE 2026-12-02 (D-29). Board, AGENTS.md and decisions updated for the move: the cost rule (D-28) follows Sid's own money and accounts; owner-account items closed or replaced (T-129 R2 -> B2 behind a free Worker; T-127 owner's Actions budget -> Sid's account budget).
   3. Results written to sidnetski/land-query-data; full national detail (about 107,000 files) on Sid's own storage.
   4. Automated jobs on again in Sid's repositories (monthly national build D-27, weekly sources and pages), each checked once.
   5. Both repositories in Sid's nightly backup; exit line in Sid's hosting policy (D-61, done).
-  6. Owner decisions carried over, not decided by Sid: T-126 (paid host, about US$12 a month: owner's yes, Sid's money); T-35 (council contact: drafts only, sent only with the owner's yes).
-  7. The project's review rules kept (fresh-eyes reviews before publishing downloads or serving outside users).
+  6. ON HOLD (owner, 2026-12-02 23:10). Owner decisions carried over, not decided by Sid: T-126 (paid host, about US$12 a month: owner's yes, Sid's money); T-35 (council contact: drafts only, sent only with the owner's yes).
+  7. ON HOLD (owner, 2026-12-02 23:10). The project's review rules kept (fresh-eyes reviews before publishing downloads or serving outside users).
 
 ## Waiting on you
-- T-129: Turn R2 back on in the Cloudflare dashboard (R2 Object Storage). The map site cannot send its data: Cloudflare answers "Please enable R2 through the Cloudflare Dashboard" (21 Nov; the earlier 403 was the same). R2 asks for a payment method on file even for the free allowance; land-query stays inside it (10 GB, 1 million writes a month), so the cost is $0 and within the weekly cap (D-28). If Cloudflare shows an unpaid amount or a failed card, tell the agent before paying anything. The map workflow now checks R2 first and stops in seconds. Raised 2026-11-21.
-- T-127: Set the GitHub account's Actions budget to US$0 with "stop usage" on, as a backstop to the agents' weekly cap (D-28); land-query's runs are free, so this only guards against other repositories or a mistake. Account unlocked by 21 Nov. Raised 2026-11-16.
 - T-126: Choose a host for the query service so AI agents outside can use it: about US$12 a month on Fly.io (2 GB) recommended, or Hetzner at about €5 with upkeep. Ready: the service over HTTP with a rate limit, and a container that serves the newest published national index. The service review (16 Nov) is done and its serious findings fixed ([findings](docs/findings/2026-11-16-service-review.md)); goes public after the first national publish (T-102). [Proposal](docs/proposals/2026-11-16-hosted-service.md) Raised 2026-11-16.
 - T-83: Next full rebuild (free now the repository is public): adds the LiDAR warning column (`unmapped_structure_m2`, D-19). To be batched with the next change that needs new source data, or run when you say. Raised 2026-11-09.
 - T-35: Ask councils to confirm licences in writing (only you can make the contact; [drafts](docs/drafts/2026-11-18-council-licence-requests.md)): Auckland, whose zoning layer is CC BY 4.0 but restricts copying (23% of parcels, the biggest gain); Wellington City, whose 2024 zones carry no open licence; KCDC and GWRC, where 13 of 28 source rows rely on a portal-wide CC BY 4.0 statement. Palmerston North's terms are to be read first. Raised 2026-11-06.
@@ -43,6 +41,7 @@ Phase 2 — Greater Wellington:
 - GNS strong-motion and GeoNet shake-map ingestion after M4.5+ earthquakes.
 
 ## Done (last two weeks, newest first)
+- T-129, T-127: closed by the move to Sid (D-29): no R2 (full-detail data planned on Sid's B2 behind a free Worker, T-130 item 3); no owner Actions budget needed (Sid's account has no payment method). 2026-12-02.
 - T-102: The national index for the whole country, published 22 Nov 2026 by the owner as release national-2026-11-22-44954071348: 2,469,407 parcels with zoning and hazards, reviewed ([findings](docs/findings/2026-11-22-national-rebuild.md)); rebuilt on the 3rd of each month and published when it matches (D-27). Done 2026-11-22.
 - T-38: District plan zoning from the 13 councils that publish it under an open licence, in the national index (542,174 parcels, 98.8–100% of each district). Done 2026-11-22.
 - T-128: Flood areas from 5 councils and coastal hazard areas from 3, in the national index ([findings](docs/findings/2026-11-21-council-hazards.md)). Done 2026-11-22.
