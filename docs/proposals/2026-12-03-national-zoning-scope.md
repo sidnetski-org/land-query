@@ -38,10 +38,27 @@ plus Māori purpose and future urban). Proposal, to confirm against the Standard
    these names already, so it is often a direct match; older plans need a hand-checked table per council);
 3. keep `zone_class` as the coarse group, derived from `zone_standard` where there is one.
 
+The Standards' table 13 (Standard 8, National Planning Standards November 2019, updated 2022; Ministry for the
+Environment; read 3 Dec) names 31 zones, and a plan may use only these, except a special purpose zone meeting three
+tests (direction 3). In `zone_class` terms:
+- residential: large lot residential, low density residential, general residential, medium density residential, high
+  density residential, settlement;
+- rural: general rural, rural production, rural lifestyle;
+- business: neighbourhood centre, local centre, commercial, large format retail, mixed use, town centre, metropolitan
+  centre, city centre;
+- industrial: light industrial, general industrial, heavy industrial;
+- open space: natural open space, open space, sport and active recreation;
+- special purpose: airport, corrections, future urban, hospital, Māori purpose, port, stadium, tertiary education
+  (and any further special purpose zone a council creates under direction 3).
+
+A lead for step 4: the Standards' data requirement says publicly accessible datasets used in preparing a plan,
+available under CC BY 4.0, "must be listed or uploaded to data.govt.nz". Councils that have moved to the Standards
+should therefore list their zones there; the catalogue (read gently, robots.txt) is the place to look for each.
+
 ## Next steps, cheapest first
 
 1. Done 3 Dec: Tasman and Rotorua added to `pipeline/zoning.py` (Upper Hutt was already in): about +72,000 parcels, from the January build.
 2. Done 3 Dec: the other Co-Lab items are Matamata-Piako's and Hamilton's, with no licence stated (read from their ArcGIS item records).
-3. Read the Planning Standards zone framework (MfE) and write the `zone_standard` table for the 15 councils.
+3. Write the `zone_standard` table for the 15 councils from the list above (Standards read 3 Dec).
 4. For the ePlan-only councils: check each viewer's terms for automated use and an open-data statement; contact is
    ruled out (project rule 2), so any that need permission go to the owner's T-35 list.
