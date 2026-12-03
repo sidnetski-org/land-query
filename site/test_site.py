@@ -109,6 +109,18 @@ def test_the_fast_encoder_gives_the_same_bytes_as_the_slow_one():
               [(5, 1, [0.5], long_edge), (6, 1, [0.5], with_hole)], [(7, 2, [3.0], mixed), (8, 2, [4.0], multi)], []]
     for items in pieces:
         assert B.encode(items) == B.encode_slow(items), items
+    import random
+    rnd = random.Random(7)
+    for _ in range(200):   # random pieces: long and short edges, holes, several parts, odd coordinates
+        items = []
+        for q in range(rnd.randint(1, 6)):
+            x, y, w = rnd.uniform(1e6, 2e6), rnd.uniform(4e6, 6e6), rnd.choice([3.3, 120.7, 17000.1, 61000.9])
+            outer = [(x, y), (x + w, y + rnd.uniform(-5, 5)), (x + w, y + w), (x + rnd.uniform(0, 3), y + w)]
+            holes = [[(x + w * .2, y + w * .2), (x + w * .4, y + w * .2), (x + w * .4, y + w * .4)]] if rnd.random() < .4 else []
+            g = Polygon(outer, holes)
+            if rnd.random() < .3: g = MultiPolygon([g, Polygon(sq(x - 9e4, y, rnd.choice([2.0, 70000.0])))])
+            items.append((q, rnd.randint(0, 9), [rnd.random()], g))
+        assert B.encode(items) == B.encode_slow(items), items
 
 if __name__ == "__main__":
     for name, f in list(globals().items()):

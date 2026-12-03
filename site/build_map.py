@@ -411,7 +411,15 @@ def encode(items):
     d = np.diff(pts, axis=0)
     inner = np.ones(len(d), bool); inner[first[1:] - 1] = False   # no step from one ring's last point to the next ring
     st = d[inner]
-    if len(st) and np.abs(st).max() > 32000: return encode_slow(items)
+    if len(st) and np.abs(st).max() > 32000:        # long edges (clipped water, the sea at coarse levels): each is cut
+        base = pts[:-1][inner]                       # into k steps ending on base + round(d * j / k), as encode_slow does
+        k = np.maximum(1, np.ceil(np.abs(st).max(axis=1) / 32000).astype(np.int64))
+        rep = np.repeat(np.arange(len(st)), k)
+        j = np.arange(len(rep)) - np.repeat(np.cumsum(k) - k, k) + 1
+        P = base[rep] + np.round(st[rep] * j[:, None] / k[rep][:, None]).astype(np.int64)
+        prev = np.where((j == 1)[:, None], base[rep], np.roll(P, 1, axis=0))
+        st = P - prev
+        n = 1 + np.bincount(np.repeat(np.arange(len(n)), n - 1), weights=k, minlength=len(n)).astype(np.int64)
     ids = [pid for pid, _, _, _ in items]; cc = [c for _, c, _, _ in items]; vals = [v for _, _, v, _ in items]
     rper = np.bincount(ritem, minlength=len(items))
     rlen = n.astype(np.int64) | np.where(hole, 0x80000000, 0)
