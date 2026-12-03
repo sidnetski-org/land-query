@@ -5,9 +5,9 @@ columns only, D-12) and the national index pilot (`national-pilot`), and writes:
 
 - index.html and map.js: the page (site/map.html, site/map.js);
 - data/meta.json: council figures, the level and piece index, the coastline and the field lists;
-- data/v/{measure}.bin: one measure for every parcel (uint16: its position on the colour scale, 0 for none),
+- data/v/{measure}.bin.gz (gzipped): one measure for every parcel (uint16: its position on the colour scale, 0 for none),
   fetched only when chosen;
-- data/L{level}/{key}.bin: parcel shapes, each with its place in the value files, cut into squares at four levels of detail
+- data/L{level}/{key}.bin.gz (gzipped): parcel shapes, each with its place in the value files, cut into squares at four levels of detail
   (LEVELS), so the page downloads only the pieces in view. At the simpler levels a parcel too small to keep its
   shape becomes a square of its own area at its point, so every parcel always covers its share of the land;
 - data/detail/{key}.json: each parcel's values for the side panel, in the finest level's squares;
@@ -19,7 +19,7 @@ ring); each ring's first vertex (int32 x, y in half-metres); rings per parcel (u
 council (uint8 × n, padded to 4 bytes); then each later vertex as a step from the one before (int16 x, y, half-metres;
 a longer step is split).
 """
-import json, math, os, shutil, struct, subprocess, sys, tempfile, time
+import gzip, json, math, os, shutil, struct, subprocess, sys, tempfile, time
 import duckdb, numpy as np
 from shapely import wkb
 from shapely.geometry import box, shape
@@ -36,7 +36,7 @@ ORIGIN = (1600000, 5300000)          # piece squares are counted from here (NZTM
 LEVELS = [(2048, 0.5), (16384, 2.0), (65536, 8.0), (262144, 24.0)]
 # every value the map can be coloured by: (column, label, unit, group, scale). Scale: "lin", "sqrt" or "log", over the
 # 2nd to 98th percentile unless FIXED says otherwise. A parcel without the value is drawn grey. Each measure is written
-# once, as data/v/{column}.bin (float32 per parcel, in the order of the sorted parcel ids; each shape carries its place), and downloaded only when chosen
+# once, as data/v/{column}.bin.gz (gzipped; float32 per parcel, in the order of the sorted parcel ids; each shape carries its place), and downloaded only when chosen
 MEASURES = [
     ("area_m2", "Parcel area", "m²", "Size and shape", "log"),
     ("survey_area_m2", "Surveyed area (on the survey plan)", "m²", "Size and shape", "log"),
@@ -154,6 +154,12 @@ def clean(v):
     if v is None or (isinstance(v, float) and not math.isfinite(v)): return None
     if isinstance(v, float): return round(v, 1) if abs(v) < 1e5 else round(v)
     return v
+
+
+def write_gz(path, data):
+    """Map data is stored gzipped (.bin.gz) and unpacked by the page (DecompressionStream): about half the download.
+    The host sends it as it is (application/gzip, never compressed again); mtime 0 keeps the build id stable."""
+    with open(path, "wb") as f: f.write(gzip.compress(data, compresslevel=6, mtime=0))
 
 
 def parcels():
@@ -349,7 +355,7 @@ def blend_cells(P, order, V, cell):
 
 
 def colour_files(V):
-    """Write data/v/{measure}.bin (uint16 per place: its position on the colour scale, 0 for none; cut after its last value) for each measure with
+    """Write data/v/{measure}.bin.gz (gzipped; uint16 per place: its position on the colour scale, 0 for none; cut after its last value) for each measure with
     values, and return the list the page builds its menu and scales from."""
     os.makedirs(os.path.join(OUT, "data", "v"), exist_ok=True); out = []
     for key, label, unit, group, scale in MEASURES:
@@ -357,7 +363,7 @@ def colour_files(V):
         if scale == "cat":   # stored as the category's place (1, 2, ...), 0 for none
             if len(ok) == 0: continue
             q = np.where(fin, np.nan_to_num(a), 0).astype("<u2")
-            q[:int(np.flatnonzero(fin)[-1]) + 1].tofile(os.path.join(OUT, "data", "v", key + ".bin"))
+            write_gz(os.path.join(OUT, "data", "v", key + ".bin.gz"), q[:int(np.flatnonzero(fin)[-1]) + 1].tobytes())
             out.append(dict(key=key, label=label, unit=unit, group=group, scale="cat", cats=CATS[key], lo=1, hi=len(CATS[key]), n=int(len(ok)),
                             counts=[int((ok == i + 1).sum()) for i in range(len(CATS[key]))]))
             continue
@@ -372,7 +378,7 @@ def colour_files(V):
         with np.errstate(invalid="ignore"):
             t = np.clip((tf(a.astype("f8")) - tf(lo)) / (tf(hi) - tf(lo)), 0, 1)
         q = np.where(fin, 1 + np.round(np.nan_to_num(t) * 65534), 0).astype("<u2")
-        q[:int(np.flatnonzero(fin)[-1]) + 1].tofile(os.path.join(OUT, "data", "v", key + ".bin"))
+        write_gz(os.path.join(OUT, "data", "v", key + ".bin.gz"), q[:int(np.flatnonzero(fin)[-1]) + 1].tobytes())
         out.append(dict(key=key, label=label, unit=unit, group=group, scale=scale, lo=lo, hi=hi, n=int(len(ok)),
                         clipped_lo=bool(ok.min() < lo), clipped_hi=bool(ok.max() > hi)))
     print(len(out), "measures to colour by")
@@ -558,7 +564,7 @@ def main():
                 b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
                 items.append((-1, WATER, nanv, g))
             blob = encode(items); key = f"{i}_{j}"
-            open(os.path.join(OUT, "data", f"L{name}", key + ".bin"), "wb").write(blob)
+            write_gz(os.path.join(OUT, "data", f"L{name}", key + ".bin.gz"), blob)
             index[key] = [round(x) for x in bb] + [len(pids)]; total += len(blob)
             if detail and pids:   # the side panel's values, in the same squares as full detail
                 full = [pid for pid in pids if DETAIL_IDS is None or pid in DETAIL_IDS]

@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 THREADS = 128
 KEEP = 3   # a page loaded just before an update still finds its data
 CACHE = "public, max-age=31536000, immutable"
-TYPES = {".json": "application/json", ".bin": "application/octet-stream", ".txt": "text/plain; charset=utf-8"}
+TYPES = {".json": "application/json", ".bin": "application/octet-stream", ".gz": "application/gzip", ".txt": "text/plain; charset=utf-8"}
 
 
 def files(root):

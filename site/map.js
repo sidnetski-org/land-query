@@ -57,7 +57,9 @@ function resize(){ const r = canvas.getBoundingClientRect(); dpr = Math.min(2, w
 
 // ---- colours
 let mode = 'ground_mean_m', filter = 'all', gen = 0;   // gen: bumped when colours change, so tiles redraw
-// every measure in meta.colours; its values for all parcels are fetched when it is first chosen (data/v/{key}.bin)
+// map data comes gzipped (about half the download) and is unpacked here, as it arrives
+const gunzip = r => { if(!r.ok) throw new Error(r.status); return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); };
+// every measure in meta.colours; its values for all parcels are fetched when it is first chosen (data/v/{key}.bin.gz)
 const TF = {lin:0, sqrt:1, log:2};
 const unitFmt = (v, u) => { const a = Math.abs(v), d = a >= 100 ? 0 : (a >= 10 ? 1 : 2);
   if(u === 'm²' && a >= 10000) return fmt(v/10000, a >= 1e6 ? 0 : 1) + ' ha'; if(u === 'm' && a >= 10000) return fmt(v/1000, 1) + ' km';
@@ -71,7 +73,7 @@ const SCALES = Object.fromEntries(meta.colours.map(c => { if(c.scale === 'cat') 
     ends:[(c.clipped_lo ? '≤' : '') + unitFmt(c.lo, c.unit), unitFmt(c.hi, c.unit) + (c.clipped_hi ? '+' : '')], n:c.n}]; }));
 const values = new Map();   // measure -> Promise of Float32Array (one value per parcel)
 let cur = null, curKey = null;   // the measure drawn now and its values (the last chosen, once loaded)
-function loadValues(key){ if(!values.has(key)) values.set(key, fetch(DATA + `v/${key}.bin` + V).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(b => new Uint16Array(b.byteLength % 2 ? b.slice(0, b.byteLength - 1) : b)));
+function loadValues(key){ if(!values.has(key)) values.set(key, fetch(DATA + `v/${key}.bin.gz` + V).then(gunzip).then(b => new Uint16Array(b.byteLength % 2 ? b.slice(0, b.byteLength - 1) : b)));
   return values.get(key); }
 function ramp(t){ const a=hex(css('--lowland')), m=hex(css('--accent')), b=hex(css('--highland'));
   const [p,q,u] = t<.5 ? [a,m,t*2] : [m,b,(t-.5)*2]; return 'rgb(' + p.map((v,i)=>Math.round((v+(q[i]-v)*u)*255)).join(',') + ')'; }
@@ -195,7 +197,7 @@ function fillArray(pidx){ const a = new Float32Array(pidx.length);
 function fillValues(P){ gl.bindBuffer(gl.ARRAY_BUFFER, P.vbuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, fillArray(P.pidx)); }
 function piece(level, key, ahead=false){ const id = level + '/' + key; let P = pieces.get(id);
   if(!P){ P = {id, level, key, state:'loading'}; pieces.set(id, P);
-    fetch(DATA + `L${level}/${key}.bin` + V, ahead ? {priority: 'low'} : {}).then(r=>{ if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    fetch(DATA + `L${level}/${key}.bin.gz` + V, ahead ? {priority: 'low'} : {}).then(gunzip)
       .then(buf => worker.postMessage({key:id, buf, M, OX, OY}, [buf])).catch(()=>{ P.state = 'failed'; }); }
   P.used = frame; return P; }
 function piecesFor(level, x0, y0, x1, y1){ const out = [];

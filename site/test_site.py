@@ -1,5 +1,5 @@
 """Tests for the map build (site/build_map.py) that need no network. Run: python3 site/test_site.py"""
-import importlib.util, os, sys
+import importlib.util, os, sys, tempfile, time
 from shapely.geometry import box
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.argv = [sys.argv[0], "/nonexistent"]
@@ -88,6 +88,13 @@ def test_a_category_is_coloured_by_its_class_and_cells_take_the_main_class():
     small, cells = B.blend_cells(P, [1, 2, 3], V, 100)
     assert small.all() and cells["vals"]["zone_class"].tolist() == [1.0]
 
+
+def test_map_data_is_gzipped_the_same_bytes_every_build():
+    import gzip
+    d = tempfile.mkdtemp(); a, b = os.path.join(d, "a.bin.gz"), os.path.join(d, "b.bin.gz")
+    B.write_gz(a, b"\x01\x02" * 1000); time.sleep(1.1); B.write_gz(b, b"\x01\x02" * 1000)
+    assert open(a, "rb").read() == open(b, "rb").read()   # no time stamp inside: the build id stays stable
+    assert gzip.decompress(open(a, "rb").read()) == b"\x01\x02" * 1000
 
 if __name__ == "__main__":
     for name, f in list(globals().items()):
