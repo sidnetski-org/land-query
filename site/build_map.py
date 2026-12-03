@@ -370,9 +370,9 @@ def blend_cells(P, order, V, cell):
     area = np.array([max(P[i].get("area_m2") or 0.0, 0.0) for i in order]); cc = np.array([COUNCILS[P[i]["c"]] for i in order])
     small = (area < cell * cell) & (area > 0)
     key = np.floor(x[small] / cell).astype("i8") * 1_000_000 + np.floor(y[small] / cell).astype("i8")
-    _, inv = np.unique(key, return_inverse=True); n = int(inv.max()) + 1 if len(inv) else 0
+    ukey, inv = np.unique(key, return_inverse=True); n = int(inv.max()) + 1 if len(inv) else 0
     w = area[small]; tot = np.bincount(inv, w, n)
-    cells = dict(x=np.bincount(inv, w * x[small], n) / tot, y=np.bincount(inv, w * y[small], n) / tot, area=tot, vals={},
+    cells = dict(key=ukey, x=np.bincount(inv, w * x[small], n) / tot, y=np.bincount(inv, w * y[small], n) / tot, area=tot, vals={},
                  c=np.argmax(np.stack([np.bincount(inv, w * (cc[small] == k), n) for k in range(3)]), axis=0))
     for k, a in V.items():
         v = a[small].astype("f8"); ok = np.isfinite(v); den = np.bincount(inv, w * ok, n)
@@ -591,6 +591,36 @@ def outside_layers(bounds):
     return coast, [(_w.loads(b), lake) for b, lake in d["water"]], [_w.loads(b) for b in d["land"]]
 
 
+def stable_places(prev, sections):
+    """Places in the value files, kept from build to build (incremental build, step 2): sections is a list of
+    (name, keys in their order for a fresh numbering, spare share). With prev (the last build's state) each key keeps its
+    place, a gone key's place is freed, and new keys take the lowest free places of their section in the given order;
+    when a section has too few, everything is numbered afresh. Fresh: each section in turn, its keys in the given order,
+    then its spare room. Returns ({name: places (int64, aligned with keys)}, state for the next build)."""
+    def fresh():
+        out, st, start = {}, dict(names=[s[0] for s in sections], starts=[], caps=[]), 0
+        for name, keys, spare in sections:
+            n = len(keys); cap = n + math.ceil(n * spare)
+            out[name] = start + np.arange(n, dtype="i8"); st["starts"].append(start); st["caps"].append(cap)
+            st["keys_" + name], st["places_" + name] = np.asarray(keys, "i8"), out[name]; start += cap
+        st["total"] = start
+        return out, st
+    if prev is None or list(prev["names"]) != [s[0] for s in sections]: return fresh()
+    out, st = {}, dict(names=list(prev["names"]), starts=list(prev["starts"]), caps=list(prev["caps"]), total=int(prev["total"]))
+    for (name, keys, _), start, cap in zip(sections, st["starts"], st["caps"]):
+        keys = np.asarray(keys, "i8"); pk, pp = prev["keys_" + name], prev["places_" + name]
+        o = np.argsort(pk, kind="stable"); pk, pp = pk[o], pp[o]
+        pos = np.minimum(np.searchsorted(pk, keys), max(len(pk) - 1, 0))
+        found = (pk[pos] == keys) if len(pk) else np.zeros(len(keys), bool)
+        places = np.where(found, pp[pos] if len(pk) else 0, -1)
+        free = np.setdiff1d(np.arange(start, start + cap, dtype="i8"), places[found])
+        m = int((~found).sum())
+        if m > len(free): return fresh()
+        places[~found] = free[:m]
+        out[name] = places; st["keys_" + name], st["places_" + name] = keys, places
+    return out, st
+
+
 def main():
     if os.path.exists(OUT): shutil.rmtree(OUT)
     os.makedirs(os.path.join(OUT, "data", "detail"))
@@ -605,21 +635,31 @@ def main():
     order = sorted(pid for pid in P if isdet(pid)); nd = len(order); order += sorted(pid for pid in P if not isdet(pid))
     idx = {pid: i for i, pid in enumerate(order)}
     V = colour_arrays(P, order, idx); NATVALS.clear()
-    blends, ncell = {}, 0
+    blends = {}
     for li, cell in CELLS.items():
         small, cells = blend_cells(P, order, V, cell)
-        cells["rank"] = np.argsort(np.argsort(-(cells["c"] != COUNCILS["n"]).astype("i8"), kind="stable"), kind="stable")
         blends[li] = (set(np.array(order)[small].tolist()), cells); print(f"level {li}: {int(small.sum())} parcels blended into {len(cells['area'])} cells of {cell:.0f} m")
-    # cell places: all levels' council cells first, then the rest
+    # places: detailed parcels, then the blended cells (all levels' council cells first, then the rest), then the other
+    # parcels. With LQ_PLACES (a state file) each keeps its place from the last build, with spare room per section, so a
+    # new parcel does not shift every later place and change every piece (proposal 2026-12-04-incremental-map-build)
+    ck = []
     for want_council in (True, False):
         for li, (_, cells) in blends.items():
-            m = (cells["c"] != COUNCILS["n"]) == want_council; cells.setdefault("place", np.zeros(len(m), "i8"))[m] = nd + ncell + np.arange(int(m.sum())); ncell += int(m.sum())
-    place = lambda pid: idx[pid] if idx[pid] < nd else idx[pid] + ncell
-    if ncell:
-        for k in V:
-            c = np.full(ncell, np.nan, "f4")
-            for li, (_, cells) in blends.items(): c[cells["place"] - nd] = cells["vals"][k]
-            V[k] = np.concatenate([V[k][:nd], c, V[k][nd:]])
+            m = (cells["c"] != COUNCILS["n"]) == want_council; ck.append(li * 10**12 + cells["key"][m])
+    ck = np.concatenate(ck) if ck else np.zeros(0, "i8")
+    state_file = os.environ.get("LQ_PLACES"); prev = None
+    if state_file and os.path.exists(state_file):
+        with np.load(state_file) as z: prev = {k: z[k] for k in z.files}
+    spare = (0.02, 0.05) if state_file else (0, 0)   # without a state file: the plain numbering, no gaps
+    pl, STATE = stable_places(prev, [("det", order[:nd], spare[0]), ("cell", ck, spare[1]), ("rest", order[nd:], spare[0])])
+    pplace = np.concatenate([pl["det"], pl["rest"]])   # in `order`
+    pmap = dict(zip(order, pplace.tolist())); place = pmap.__getitem__
+    cplace = dict(zip(ck.tolist(), pl["cell"].tolist()))
+    for li, (_, cells) in blends.items(): cells["place"] = np.array([cplace[li * 10**12 + int(k)] for k in cells["key"]], "i8")
+    for k in V:
+        a = np.full(STATE["total"], np.nan, "f4"); a[pplace] = V[k]
+        for li, (_, cells) in blends.items(): a[cells["place"]] = cells["vals"][k]
+        V[k] = a
     COAST, WATERS, LAND = outside_layers(bounds)
     meta = dict(origin=ORIGIN, levels=[], measures=["index"], colours=colour_files(V), councils=list(COUNCILS),
                 detail_fields=DETAIL, notes=NOTES, stats=stats, national=bool(NATIONAL), full=FULL,
@@ -738,6 +778,8 @@ def main():
     data_js = f' window.LQ_DATA = "{data_url.rstrip("/")}/builds/{build}/";' if data_url else ""
     page = page.replace('<script src="map.js"></script>', f'<script>window.LQ_BUILD = "{build}";{data_js}</script>\n<script src="map.js?v={stamp}"></script>')
     open(os.path.join(OUT, "BUILD.txt"), "w").write(build)
+    if state_file:   # the places for the next build, once this one is complete
+        tmp = state_file + ".tmp.npz"; np.savez(tmp, **STATE); os.replace(tmp, state_file)
     open(os.path.join(OUT, "index.html"), "w").write(page)
     shutil.copy(os.path.join(here, "map.js"), os.path.join(OUT, "map.js"))
     shutil.copy(os.path.join(here, "vendor", "earcut-2.2.4.min.js"), os.path.join(OUT, "earcut.min.js"))

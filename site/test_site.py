@@ -144,6 +144,25 @@ def test_outside_layers_are_fetched_once_and_the_saved_copy_is_drawn_the_same():
         else: os.environ["LQ_LAYERS"] = old
 
 
+def test_places_stay_put_gone_places_are_reused_and_a_full_section_renumbers():
+    import numpy as np
+    out, st = B.stable_places(None, [("det", [10, 20, 30], 0), ("cell", [7, 8], 0), ("rest", [40], 0)])
+    assert [out[k].tolist() for k in ("det", "cell", "rest")] == [[0, 1, 2], [3, 4], [5]] and st["total"] == 6   # no spare: the plain numbering
+    out, st = B.stable_places(None, [("det", [10, 20, 30], 0.5), ("cell", [7, 8], 0.5), ("rest", [40], 0.5)])
+    assert [out[k].tolist() for k in ("det", "cell", "rest")] == [[0, 1, 2], [5, 6], [8]] and st["total"] == 10
+    # 20 gone; 25 and 35 new: 25 takes 20's place, 35 the spare one; the others keep theirs; cell 9 new, rest unchanged
+    out2, st2 = B.stable_places(st, [("det", [10, 25, 30, 35], 0.5), ("cell", [7, 8, 9], 0.5), ("rest", [40], 0.5)])
+    assert out2["det"].tolist() == [0, 1, 2, 3] and out2["cell"].tolist() == [5, 6, 7] and out2["rest"].tolist() == [8]
+    # a section without room: numbered afresh
+    out3, st3 = B.stable_places(st2, [("det", [10, 25, 30, 35, 36, 37], 0.5), ("cell", [7], 0.5), ("rest", [40], 0.5)])
+    assert out3["det"].tolist() == [0, 1, 2, 3, 4, 5] and out3["cell"].tolist() == [9] and st3["total"] == 13
+    # the saved state reads back the same
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "p.npz"); np.savez(f, **st2)
+        with np.load(f) as z: back = {k: z[k] for k in z.files}
+        assert B.stable_places(back, [("det", [10, 25, 30, 35], 0.5), ("cell", [7, 8, 9], 0.5), ("rest", [40], 0.5)])[0]["det"].tolist() == [0, 1, 2, 3]
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

@@ -61,3 +61,9 @@ After that a typical week should redraw and upload a few percent of pieces.
 
 ## Not in scope
 Splitting the value files per area, a different piece format, or any page change.
+
+## Step 2 measured (4 Dec, branch incremental-map-design)
+Stable places coded (stable_places; LQ_PLACES state file). Without a state file the numbering is today's: national
+data id e5263e4496236610, the same as main. With state, from the 2026-11-21 index to the 2026-12-02 one (same water
+snapshot): pieces changed L0 317/4,825, L1 211/1,400, L2 69/140, L3-5 28/61 (10% of pieces in all); detail 1,096/4,370;
+value files 47/47; search 2,108/3,362 (shard splits move: next). Build time unchanged (737 s) until the piece cache.
