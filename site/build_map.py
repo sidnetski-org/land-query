@@ -274,6 +274,30 @@ def level_shape(g, p, tol):
     return g
 
 
+def level_shapes(gs, ps, tol):
+    """level_shape for many parcels at once: the same GEOS simplify on arrays (shapely 2), so the same shapes."""
+    import shapely
+    import numpy as np
+    out = [None] * len(gs)
+    todo = []
+    for k, (g, p) in enumerate(zip(gs, ps)):
+        if g is None or g.is_empty or math.sqrt(max(p.get("area_m2") or 0, 0)) < tol:
+            out[k] = square(p["rep_x"], p["rep_y"], p.get("area_m2"))
+        else: todo.append(k)
+    todo = np.array(todo, dtype=np.int64)
+    if len(todo):
+        arr = np.empty(len(gs), dtype=object); arr[:] = gs
+        area = shapely.area(arr[todo])
+        for t in (tol, tol / 4, tol / 16):
+            if not len(todo): break
+            sg = shapely.simplify(arr[todo], t, preserve_topology=True)
+            ok = ~shapely.is_empty(sg) & (np.abs(shapely.area(sg) - area) <= 0.1 * area)
+            for k, g in zip(todo[ok], sg[ok]): out[k] = g
+            todo, area = todo[~ok], area[~ok]
+        for k in todo: out[k] = gs[k]
+    return out
+
+
 def search_key(text, n):
     """The first n letters and digits of a legal description or address, lower case and without macrons."""
     import unicodedata
@@ -608,8 +632,9 @@ def main():
         index, total = {}, 0
         for (i, j), pids in sorted(pieces.items()):
             items, bb = [], [math.inf, math.inf, -math.inf, -math.inf]
-            for pid in pids:
-                p = P[pid]; g = level_shape(geoms.get(pid), p, tol)
+            shapes = level_shapes([geoms.get(pid) for pid in pids], [P[pid] for pid in pids], tol)
+            for pid, g in zip(pids, shapes):
+                p = P[pid]
                 b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
                 v = [float(place(pid))]   # the parcel's place in the value files (exact in float32 up to 16.7 million)
                 items.append((pid, COUNCILS[p["c"]], v, g))   # water is drawn over parcels from the water layers, not by parcel
