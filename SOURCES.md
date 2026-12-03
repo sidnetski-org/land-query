@@ -192,6 +192,26 @@ islands, so their height columns are empty; nor do LINZ's building outlines reac
 | `block_id` | derived | In the query service: the 40 km tile the parcel was built in, named by its south-west corner (NZTM2000) |
 | `bbox_*` | derived | In the query service: the corners of the box around the parcel, NZTM2000 metres |
 
+## Area ladder (T-132)
+
+Built on the laptop from the national index by `pipeline/areas.py` (tests: `pipeline/test_areas.py`): each parcel is
+placed by its point (`rep_x`, `rep_y`) in one 2023 meshblock, and figures are rolled up from parcels to SA1, SA2, SA3,
+district, region and New Zealand. Not yet in the published index or the map.
+
+| Source | What | Licence | Notes |
+| --- | --- | --- | --- |
+| Meshblock Higher Geographies 2023 (high definition), Stats NZ Datafinder layer 111225 | 57,539 meshblocks, each naming its SA1, SA2, SA3, district, region, urban/rural area and ward; full extent (sea included) | ✅ Stats NZ CC BY 4.0 (attribute Stats NZ) | Fetched 2026-12-03 through the Datafinder WFS with the Stats NZ key; sha256 in `areas.json` |
+| NZDep2023 Index of Socioeconomic Deprivation, meshblock 2023 file (University of Otago, `NZDep2023_MB2023-text.txt`) | Decile (1 least to 10 most deprived) and score per meshblock | ✅ CC BY 4.0, stated in the User's Manual (p.5, "This work is licensed under ... CC BY 4.0 ... attribute the work to the University of Otago"); the data page states no separate licence | Computed per SA1 (or SA1s joined within an SA2 where one has under 100 people); every meshblock takes its SA1's value. 74 SA1s have none (no information or withheld as unreliable): their parcels stay empty. Cite: Atkinson J, Salmond C, Crampton P, Viggers H, Lacey K (2026). NZDep2023 Index of Socioeconomic Deprivation: User's Manual, 31 October 2024 updated 17 November 2026. University of Otago |
+
+| Columns | Kind | Meaning |
+| --- | --- | --- |
+| `mb2023`, `sa1_2023`, `sa2_2023`, `sa2_name`, `sa3_2023`, `sa3_name`, `ta2023`, `ta_name`, `regc2023`, `region_name`, `ur2023`, `urban_rural_name`, `iur2023_name`, `ward_name`, `landwater` | published | Stats NZ's codes and names for the meshblock holding the parcel's point. The SA2 name is roughly a suburb; the urban/rural area names the town (or "Other rural ...") |
+| `placed_by` | derived | `inside`: the meshblock holds the point; `nearest`: none does and the nearest within 1 km is used; empty: none within 1 km |
+| `nzdep_decile`, `nzdep_score` | published | NZDep2023 for the parcel's meshblock. It describes the area's people as a whole, never the parcel's owner or occupants; deciles are ranks, so they are never averaged |
+| Area figures: `parcels`, `land_m2`, `median_parcel_m2`, `buildings`, `building_m2`, `addresses`, `addressed_parcels` | derived | Sums and medians over the parcels placed in the area (empty building values are skipped, not counted as 0) |
+| Area figures: `suburb`, `town`, `urban_rural`, `name` | derived | The commonest LINZ suburb and town, and Stats NZ urban/rural area, among the area's parcels; `name`: Stats NZ's name for SA2, SA3, district and region |
+| Area figures: `nzdep_1_3_pct`, `nzdep_4_7_pct`, `nzdep_8_10_pct`, `nzdep_parcels` | derived | Share of the area's parcels with a decile in each band, out of those with one. Weighted by parcels, not people: a farm and a flat count once each. For meshblocks and SA1s, `nzdep_decile` is the area's own value |
+
 ## Parcel report (national)
 
 The parcel report (T-101, `pipeline/parcel_report.py`) compiles the shared columns below for one parcel with the national

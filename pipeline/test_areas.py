@@ -1,0 +1,71 @@
+"""Tests for the area ladder (T-132) on made-up areas; no network. Run: python3 test_areas.py"""
+import os, sys, tempfile
+import numpy as np, pandas as pd, shapely
+from shapely.geometry import box
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import areas as A
+
+
+def mbs():
+    """Four meshblocks in two SA1s, two SA2s, one district and region; the fourth far away."""
+    rows = []
+    for i, (g, sa1, sa2) in enumerate([(box(0, 0, 10, 10), "100", "9001"), (box(10, 0, 20, 10), "100", "9001"),
+                                       (box(0, 10, 20, 20), "200", "9002"), (box(5000, 0, 5010, 10), "200", "9002")]):
+        rows.append(dict(mb2023=f"000{i}", sa1_2023=sa1, sa2_2023=sa2, sa2_name=f"Suburb {sa2}", sa3_2023="50",
+                         sa3_name="Area 50", ta2023="001", ta_name="X District", regc2023="01", region_name="X Region",
+                         ur2023="1", urban_rural_name="X Town", iur2023_name="Small urban area", ward_name="W",
+                         landwater="Mainland", wkb=shapely.to_wkb(g)))
+    return pd.DataFrame(rows)
+
+
+def index():
+    return pd.DataFrame(dict(parcel_id=[1, 2, 3, 4, 5], rep_x=[5, 10, 15, 300, 99999], rep_y=[5, 5, 15, 5, 99999],
+                             area_m2=[100.0, 200, 300, 400, 500], building_count=[1.0, 0, 2, np.nan, 0],
+                             building_m2=[50.0, 0, 80, np.nan, 0], address_count=[1, 0, 2, 0, 0],
+                             suburb_locality=["Aville", "Aville", "Bville", None, None],
+                             town_city=["T", "T", "T", None, None]))
+
+
+def test_points_are_placed_inside_on_an_edge_stably_and_nearest_within_a_kilometre():
+    geoms = shapely.from_wkb(mbs().wkb.values)
+    k, how = A.place(np.array([5, 10, 15, 300, 99999.0]), np.array([5, 5, 15, 5, 99999.0]), geoms)
+    assert list(k) == [0, 0, 2, 1, -1]          # (10, 5) is on the edge of 0 and 1: takes 0; (300, 5) is 280 m from 1
+    assert list(how) == ["inside", "inside", "inside", "nearest", None]
+
+
+def test_nzdep_columns_are_found_by_name_and_leading_zeros_do_not_matter():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "n.csv")
+        pd.DataFrame({"SA12023_code": ["0100", "200", "300"], "NZDep2023": ["2", "9", "0"],
+                      "NZDep2023_Score": ["950", "1100", ""]}).to_csv(p, index=False)
+        level, t = A.read_nzdep(p)
+    assert level == "sa1" and list(t.code) == ["100", "200"] and list(t.nzdep_decile) == [2, 9]
+    with tempfile.TemporaryDirectory() as d:                 # Otago's meshblock text file: tabs, and the SA1 beside
+        p = os.path.join(d, "NZDep2023_MB2023-text.txt")
+        open(p, "w").write("MB2023_code\tNZDep2023\tNZDep2023_Score\tSA12023_code\n100\t10\t1357\t7000000\n"
+                           "200\t10\t1357\t7000000\n")
+        level, t = A.read_nzdep(p)
+    assert level == "meshblock" and list(t.code) == ["100", "200"]
+
+
+def test_ladder_rows_and_rollups():
+    nz = ("sa1", pd.DataFrame(dict(code=["100", "200"], nzdep_decile=pd.array([2, 9], dtype="Int64"),
+                                   nzdep_score=[950.0, 1100.0])))
+    pa = A.parcel_areas(index(), mbs(), nz)
+    assert list(pa.mb2023[:4]) == ["0000", "0000", "0002", "0001"] and pd.isna(pa.mb2023[4])
+    assert list(pa.nzdep_decile[:4]) == [2, 2, 9, 2] and pd.isna(pa.nzdep_decile[4])
+    af = A.area_figures(index(), pa)
+    nzrow = af[af.level == "nz"].iloc[0]
+    assert nzrow.parcels == 4 and nzrow.land_m2 == 1000 and nzrow["name"] == "New Zealand"   # unplaced left out
+    assert nzrow.nzdep_1_3_pct == 75.0 and nzrow.nzdep_8_10_pct == 25.0
+    s = af[(af.level == "sa2") & (af.code == "9001")].iloc[0]
+    assert s.parcels == 3 and s["name"] == "Suburb 9001" and s.suburb == "Aville" and s.addresses == 1
+    assert s.buildings == 1                                    # NaN building counts are not zeros, and are skipped
+    sa1 = af[af.level == "sa1"].set_index("code")
+    assert sa1.loc["200", "nzdep_decile"] == 9
+    assert set(af.level) == {"meshblock", "sa1", "sa2", "sa3", "district", "region", "nz"}
+
+
+if __name__ == "__main__":
+    for n, f in list(globals().items()):
+        if n.startswith("test_"): f(); print("ok", n)
