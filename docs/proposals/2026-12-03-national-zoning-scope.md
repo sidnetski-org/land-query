@@ -83,4 +83,8 @@ should therefore list their zones there; the catalogue (read gently, robots.txt)
   23,405), Waitaki (2010; 26,470 of 26,513, the whole district). Left out: Waimate (town zones only, 3,237 of 8,552),
   Selwyn, Waimakariri and Waikato (the layers carry the old plan; newer plans are in force, partly under appeal),
   Timaru, Mackenzie, Kaikōura (which plan is in force is unclear; Timaru's decisions are dated Mar 2026).
+- ArcGIS Online search, 3 Dec (council_survey.search, "<council> zone"): no current open layer for the ones left out.
+  Selwyn, Timaru: no district zoning layer listed. Waimakariri: its proposed plan's zone layers (Apr 2024, before the
+  2025 decisions) and a search layer, not the decisions version. Waikato: only the old-plan layer. Mackenzie: two
+  layers with no licence stated. Revisit at the next council survey (or when a council lists one on data.govt.nz).
 - Seen: `zone_class("Village Business")` gives residential ("village" matched first).
