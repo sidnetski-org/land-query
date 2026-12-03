@@ -29,8 +29,8 @@ provenance. Saved in ~/work/projects/land-query-walk/osm (outside the repository
 | coast | natural=coastline | line |
 
 A point joins the network at its nearest network node within 200 m (that short leg counted in the distance). An area
-or line joins at every network node inside it or within 30 m of its edge (leg 0; for a large park, the walk ends at its
-edge, not its middle). A place that reaches no node is listed in the provenance as unreached.
+or line joins at every network node inside it (leg 0) or within 30 m of its edge (leg: the distance to the edge); for a
+large park the walk ends at its edge, not its middle. A place that reaches no node is listed in the provenance as unreached.
 
 ## Parcels
 Each parcel's representative point (rep_x, rep_y) joins the network at its nearest node within 500 m; that leg is added
@@ -50,3 +50,14 @@ query service only as a separate, attributed layer (later steps).
 - Synthetic graph test: known distances, an area source, an island, the 10 km cut.
 - Spot checks on a handful of real parcels against a map by hand (recorded here).
 - Distance never below the straight-line distance between parcel point and place (a test over all parcels).
+
+## Step 1 done (4 Dec)
+Extract 2026-12-01T20:58Z (md5 checked). Network 8.38 M nodes, 8.74 M edges; national build 320 s, 3.6 GB peak.
+2,364,375 of 2,470,026 parcels join the network within 500 m. Within 10 km: school 2.20 M parcels, bus stop 1.94 M,
+supermarket 1.93 M, GP 1.68 M (OSM maps only 741 GPs: coverage is thin, say so beside the figure), park 2.17 M,
+coast 1.39 M. Medians: school 810 m, bus stop 420 m, coast 2.15 km. Check over every parcel: no walk shorter than the
+straight line to its place (beyond the 10 m rounding); first run failed it by up to 35 m because areas joined at nodes
+outside their edge with no leg, now counted. Walk / straight line median 1.34-1.40. Spot check: 1 Lambton Quay,
+Wellington: Wellington Girls' College 370 m, New World 520 m, bus stop at the door, coast 320 m.
+Next: (2) join into the query service and the map as a separate attributed layer (ODbL notice), (3) publish the file
+with its licence, (4) school zones and equity index once Education Counts' licence is known (T-131).

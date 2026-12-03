@@ -48,8 +48,10 @@ def test_area_and_coast_join_at_their_edges_and_the_limit_cuts():
     park = box(880, -50, 1100, 50)   # covers street nodes x=900, 1000
     coast = LineString([(-1000, -20), (-1000, 20)])   # 1 km west of the street: no node within 30 m
     js = W.joins([("area", park), ("line", coast), ("point", (3000.0, 3000.0))], nx, ny, tree)
-    assert sorted(uid[[k for k, _ in js[0]]].tolist()) == [10, 11]
+    assert sorted(uid[[k for k, _ in js[0]]].tolist()) == [10, 11] and all(l <= 1e-3 for _, l in js[0])
     assert js[1] == [] and js[2] == []   # unreached
+    near = W.joins([("area", box(1010, -5, 1100, 5))], nx, ny, tree)   # 10 m east of the last node: joined with a 10 m leg
+    assert len(near[0]) == 1 and abs(near[0][0][1] - 10.0) < 1e-9
     d, src = W.nearest(len(uid), lo, hi, w, js, limit=500.0)
     at = lambda osm: int(np.searchsorted(uid, osm))
     assert abs(d[at(6)] - 400.0) < 1e-2 and src[at(6)] == 0

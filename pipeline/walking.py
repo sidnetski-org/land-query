@@ -8,7 +8,7 @@ ODbL 1.0, "(c) OpenStreetMap contributors": the output is published as its own f
 Usage:
   walking.py build PBF INDEX OUT_DIR    # PBF: Geofabrik's new-zealand-latest.osm.pbf; INDEX: the national index.parquet
       Writes OUT_DIR/parcel_walk.parquet (parcel_id, then per measure: walk_<m>_m, walk_<m>_osm, walk_<m>_name) and
-      OUT_DIR/walk.json (extract date, counts, places that reach no path, method, licence).
+      OUT_DIR/places.parquet (measure, osm, name, x, y NZTM2000 of a point on it) and OUT_DIR/walk.json (extract date, counts, places that reach no path, method, licence).
 """
 import json, os, sys, time
 import numpy as np, pandas as pd
@@ -119,17 +119,15 @@ def joins(place_list, nx, ny, tree):
         elif kind == "line":   # the coast: nodes within AREA_EDGE_M of points every 20 m along it
             pts = shapely.get_coordinates(shapely.segmentize(geom, 20.0))
             cand = np.unique(np.concatenate([np.asarray(c, "i8") for c in tree.query_ball_point(pts, AREA_EDGE_M + 10.0)] + [np.empty(0, "i8")]))
-            if len(cand): cand = cand[shapely.dwithin(geom, shapely.points(nx[cand], ny[cand]), AREA_EDGE_M)]
-            out.append([(int(k), MIN_EDGE) for k in cand])
+            leg = shapely.distance(geom, shapely.points(nx[cand], ny[cand])) if len(cand) else np.empty(0)
+            out.append([(int(k), max(float(l), MIN_EDGE)) for k, l in zip(cand, leg) if l <= AREA_EDGE_M])
         else:   # area: every node inside it or within AREA_EDGE_M of it
             g = geom; minx, miny, maxx, maxy = g.bounds
             cand = tree.query_ball_point([(minx + maxx) / 2, (miny + maxy) / 2], np.hypot(maxx - minx, maxy - miny) / 2 + AREA_EDGE_M) \
                 if (maxx - minx) * (maxy - miny) < 4e8 else _box_nodes(nx, ny, g.bounds)
             cand = np.asarray(cand, "i8")
-            if len(cand):
-                near = shapely.dwithin(g, shapely.points(nx[cand], ny[cand]), AREA_EDGE_M)
-                cand = cand[near]
-            out.append([(int(k), MIN_EDGE) for k in cand])
+            leg = shapely.distance(g, shapely.points(nx[cand], ny[cand])) if len(cand) else np.empty(0)   # 0 inside
+            out.append([(int(k), max(float(l), MIN_EDGE)) for k, l in zip(cand, leg) if l <= AREA_EDGE_M])
     return out
 
 
@@ -166,12 +164,11 @@ def build(pbf, index_path, out):
     print(f"network: {len(uid):,} nodes, {len(lo):,} edges ({time.time() - t0:.0f} s)", flush=True)
 
     from pyproj import Transformer
-    from shapely.ops import transform as _tf
     tr = Transformer.from_crs(4326, 2193, always_xy=True)
     places = {m: [] for m in MEASURES}   # measure -> [(osm id, name, kind, geometry in NZTM)]
     for kind, oid, name, how, g in h.places:
         if how == "point": geom = tr.transform(*g)
-        else: geom = _tf(tr.transform, shapely.from_wkb(bytes.fromhex(g)))
+        else: geom = shapely.transform(shapely.from_wkb(bytes.fromhex(g)), lambda c: np.column_stack(tr.transform(c[:, 0], c[:, 1])))
         places[kind].append((oid, name, how, geom))
     places["coast"] = [(None, None, "line", shapely.LineString(np.column_stack(tr.transform(*np.asarray(c).T)))) for c in h.coast]
     places = {m: _dedupe(v) for m, v in places.items()}
@@ -185,6 +182,7 @@ def build(pbf, index_path, out):
                 attribution="(c) OpenStreetMap contributors", network_nodes=int(len(uid)), network_edges=int(len(lo)),
                 parcels=int(len(idx)), parcels_joined=int(joined.sum()), limit_m=LIMIT_M, parcel_join_m=PARCEL_JOIN_M,
                 point_join_m=POINT_JOIN_M, area_edge_m=AREA_EDGE_M, design="docs/proposals/2026-12-04-walking-distances.md", measures={})
+    place_rows = []
     for m in MEASURES:
         pl = places[m]; js = joins([(how, g) for _, _, how, g in pl], nx, ny, tree)
         d, src = nearest(len(uid), lo, hi, w, js)
@@ -193,10 +191,29 @@ def build(pbf, index_path, out):
         ids = np.array([p[0] for p in pl] + [None], object); names = np.array([p[1] for p in pl] + [None], object)
         res[f"walk_{m}_m"] = dist.astype("f4")
         if m != "coast": res[f"walk_{m}_osm"] = ids[s]; res[f"walk_{m}_name"] = names[s]
+        # check: no walk is shorter than the straight line from the parcel's point to the place (rounding: 5 m)
+        if pl:
+            geoms = [shapely.Point(g) if how == "point" else g for _, _, how, g in pl]
+            ok = np.flatnonzero(s >= 0); sl = shapely.distance(np.asarray(geoms, object)[s[ok]], shapely.points(px[ok], py[ok]))
+            short = sl - dist[ok]; isarea = np.array([how != "point" for _, _, how, _ in pl] + [False])[s[ok]]
+            allowed = 5.0   # distances are rounded to 10 m
+            info.setdefault("shorter_than_straight", {})[m] = dict(points=int((~isarea & (short > 5)).sum()), areas=int((isarea & (short > 5)).sum()),
+                max_point=round(float(short[~isarea].max()), 1) if (~isarea).any() else None, max_area=round(float(short[isarea].max()), 1) if isarea.any() else None,
+                over_allowed=int((short > allowed + 1e-6).sum()))
+            print(m, "shorter than straight:", info["shorter_than_straight"][m], flush=True)
+            ratio = dist[ok] / np.maximum(sl, 1.0)
+            info.setdefault("walk_to_straight_median", {})[m] = round(float(np.median(ratio[sl > 200])), 3) if (sl > 200).any() else None
+        if m != "coast":
+            rp = [(m, oid, name, *(g if how == "point" else shapely.get_coordinates(shapely.point_on_surface(g))[0])) for oid, name, how, g in pl]
+            place_rows.extend(rp)
         info["measures"][m] = dict(places=len(pl), unreached=sum(1 for j in js if not j), parcels_within_limit=int((s >= 0).sum()))
         print(f"{m}: {len(pl):,} places ({info['measures'][m]['unreached']:,} reach no path), {int((s >= 0).sum()):,} parcels within {LIMIT_M / 1000:.0f} km ({time.time() - t0:.0f} s)", flush=True)
     info["seconds"] = round(time.time() - t0)
     tmp = os.path.join(out, "parcel_walk.parquet.tmp"); res.to_parquet(tmp, index=False); os.replace(tmp, os.path.join(out, "parcel_walk.parquet"))
+    over = {m: v["over_allowed"] for m, v in info.get("shorter_than_straight", {}).items() if v["over_allowed"]}
+    assert not over, f"walks shorter than the straight line beyond the join allowance: {over}"
+    tmp = os.path.join(out, "places.parquet.tmp")
+    pd.DataFrame(place_rows, columns=["measure", "osm", "name", "x", "y"]).to_parquet(tmp, index=False); os.replace(tmp, os.path.join(out, "places.parquet"))
     json.dump(info, open(os.path.join(out, "walk.json"), "w"), indent=1)
 
 
