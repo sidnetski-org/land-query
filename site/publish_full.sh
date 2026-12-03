@@ -16,6 +16,9 @@ OUT=${OUT:-$HOME/work/projects/landquery-build-full}
 PAGES=${PAGES:-$HOME/work/projects/landquery-pages}
 DATA_URL=${LQ_DATA_URL:-https://landquery-data.seal-relay.workers.dev}
 SITE_URL=${SITE_URL:-https://landquery.sidnetski.com}
+# one publish at a time (2026-12-03: a timer started during a hand-run publish and began deleting its build folder)
+exec 9>"$HOME/.local/state/claude/landquery-publish.lock"
+flock -n 9 || { echo "another map publish is running: not starting a second"; exit 1; }
 gh_auth=(-c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=\$(vault get 'github oauth sidnetski'); }; f")
 
 if [ "${1:-}" != --no-build ]; then
