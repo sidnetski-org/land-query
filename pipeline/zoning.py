@@ -13,6 +13,12 @@ import numpy as np, shapely
 from shapely.geometry import shape
 from shapely.strtree import STRtree
 
+# Environment Canterbury's combined layer of the Canterbury councils' zones (T-133), used only for councils whose plan
+# in force is the one it carries (checked 3 Dec 2026). Left out: Selwyn and Waimakariri (newer plans in force),
+# Timaru, Mackenzie and Kaikoura (unclear), Waimate (town zones only, 38% of its parcels, as with Waimakariri in Nov);
+# Christchurch comes from the city's own layer. Waitaki: policy areas are mixed in (Zone_Type 'POLICY AREA').
+ECAN = "https://services1.arcgis.com/RNxkQaMWQcgbiF98/arcgis/rest/services/Canterbury_Operational_District_Plan_Zones_(View)/FeatureServer/0"
+ECAN_LICENCE = "CC BY 4.0 (Environment Canterbury, Canterbury Operative District Plan Zones Overview, data.govt.nz; found 3 Dec 2026)"
 # district (as the national build names it in territorial_authority, without macrons), layer, zone field, plan and its status, licence as stated
 SOURCES = [
     dict(district="Christchurch City", url="https://gis.ccc.govt.nz/server/rest/services/OpenData/DistrictPlan/FeatureServer/78",
@@ -50,6 +56,12 @@ SOURCES = [
     dict(district="Rotorua District", url="https://services6.arcgis.com/NIWVPpy3nWPIOE2J/arcgis/rest/services/Zoning/FeatureServer/0",
          field="Type", where="Type NOT IN ('Road Buffer', 'Road Parcel')", plan="Rotorua District Plan, operative (2016)",
          licence="CC BY 4.0 NZ (Rotorua Lakes Council's own ArcGIS item, updated June 2024; found 3 Dec 2026, T-133)"),
+    dict(district="Hurunui District", url=ECAN, field="Zone_Description", where="Source='Hurunui'",
+         plan="Hurunui District Plan, operative (2018), as compiled by Environment Canterbury", licence=ECAN_LICENCE),
+    dict(district="Ashburton District", url=ECAN, field="Zone_Description", where="Source='Ashburton'",
+         plan="Ashburton District Plan, operative (2014), as compiled by Environment Canterbury", licence=ECAN_LICENCE),
+    dict(district="Waitaki District", url=ECAN, field="Zone_Description", where="Source='Waitaki' AND Zone_Type='ZONE'",
+         plan="Waitaki District Plan, operative (2010), as compiled by Environment Canterbury", licence=ECAN_LICENCE),
     dict(district="Rangitikei District", url="https://services8.arcgis.com/rH83DoI7Xdq2nG28/arcgis/rest/services/EPLAN_zones_2024/FeatureServer/48",
          field="Zone", plan="Rangitīkei District Plan, ePlan zones (2024)",
          licence="CC BY 4.0 (Rangitīkei District Council; data.govt.nz rdc-eplan-zones, updated Dec 2026; found 3 Dec 2026, T-133)"),

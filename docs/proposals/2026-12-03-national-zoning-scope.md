@@ -78,4 +78,9 @@ should therefore list their zones there; the catalogue (read gently, robots.txt)
 - Waikato District (`District_Plan_Zones_Operative`, CC BY 4.0): the old plan's names ("Living", "Country Living");
   the same currency check as Canterbury before use.
 - Stale records: Whakatāne's service (2017 plan) is gone; Palmerston North's layer 12 is now "Miscellaneous".
+- Then added from it (plans in force checked 3 Dec through council pages and search; several council sites refuse
+  automated reads, 403): Hurunui (operative 2018 plan; 15,208 of 15,236 parcels zoned), Ashburton (2014; 23,400 of
+  23,405), Waitaki (2010; 26,470 of 26,513, the whole district). Left out: Waimate (town zones only, 3,237 of 8,552),
+  Selwyn, Waimakariri and Waikato (the layers carry the old plan; newer plans are in force, partly under appeal),
+  Timaru, Mackenzie, Kaikōura (which plan is in force is unclear; Timaru's decisions are dated Mar 2026).
 - Seen: `zone_class("Village Business")` gives residential ("village" matched first).
