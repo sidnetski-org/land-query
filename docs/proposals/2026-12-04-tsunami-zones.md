@@ -19,12 +19,14 @@ stated), Greater Wellington (two items for one layer state CC BY 4.0 and BY-NC-N
 terms non-commercial), Bay of Plenty and Waikato (CC BY-ND: no derived work).
 
 ## Columns (a join file, like the area ladder and walking distances: no national index rebuild)
-- `tsunami_zone`: the most severe zone any part of the parcel lies in (Red > Orange > Yellow; Christchurch's Blue is
+- `tsunami_zone`: the most severe zone covering at least 10% of the parcel or 1,000 m2 of it (an edge that only grazes does not count) (Red > Orange > Yellow; Christchurch's Blue is
   its own one-zone scheme and is shown as such). "Outside" where the region maps zones and the parcel touches none;
   empty where the region publishes no open zones.
 - `tsunami_zone_pct`: the share of the parcel inside any zone.
 - Note: the region's own zone description and the source, as for flood and coastal areas.
 Only the parcel's own district's source counts. Areas, not lines; a layer that yields no areas fails the source.
+
+## Check (4 Dec): 160 sampled parcels against each council server's own answer at the parcel's centre point: all agree in or out; 7 differ in colour, each explained by the rule (a zone counts over 10% of the parcel or 1,000 m2; zones are side-by-side bands, so a parcel can be 66% orange with a 5% red strip). Data: docs/findings/2026-12-04-tsunami-server-check.csv. Taranaki held back ("Purple 10 m" zones unexplained).
 
 ## Checks before it goes live
 Counts per region (any part / half or more), a sample of parcels compared by hand with the council's map, tests on

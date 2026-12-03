@@ -1,0 +1,161 @@
+region,parcel_id,ours,pct,server
+Wairarapa,3873928,Orange,100.0,Orange
+Wairarapa,3910428,Orange,100.0,Orange
+Wairarapa,3802672,Orange,100.0,Orange
+Wairarapa,6619045,Yellow,100.0,Yellow
+Wairarapa,6697826,Yellow,100.0,Orange
+Wairarapa,6749966,Orange,100.0,Orange
+Wairarapa,3756506,Yellow,100.0,Yellow
+Wairarapa,8130910,Orange,100.0,Orange
+Wairarapa,3977723,Orange,100.0,Orange
+Wairarapa,3806566,Orange,100.0,Orange
+Wairarapa,3961677,Orange,100.0,Orange
+Wairarapa,7639250,Orange,100.0,Yellow
+Wairarapa,4025287,Orange,100.0,Orange
+Wairarapa,3949885,Orange,100.0,Orange
+Wairarapa,3975464,Orange,100.0,Orange
+Wairarapa,4043429,Red,99.8,Yellow
+Wairarapa,4012385,Orange,100.0,Orange
+Wairarapa,3953270,Red,100.0,Orange
+Wairarapa,3929439,Yellow,100.0,Yellow
+Wairarapa,8608091,Yellow,100.0,Yellow
+Wairarapa,6521839,Yellow,100.0,Yellow
+Wairarapa,3979915,Orange,100.0,Orange
+Wairarapa,3856406,Orange,100.0,Orange
+Wairarapa,3982452,Orange,100.0,Orange
+Wairarapa,4010126,Orange,100.0,Orange
+Wairarapa,3968820,Outside,0.0,Outside
+Wairarapa,3876873,Outside,0.0,Outside
+Wairarapa,4014291,Outside,0.0,Outside
+Wairarapa,4049152,Outside,0.0,Outside
+Wairarapa,3901829,Outside,0.0,Outside
+Wairarapa,6818695,Outside,0.0,Outside
+Wairarapa,3777133,Outside,0.0,Outside
+Wairarapa,4013861,Outside,0.0,Outside
+Wairarapa,3986150,Outside,0.0,Outside
+Wairarapa,4064225,Outside,0.0,Outside
+Wairarapa,3855986,Outside,0.0,Outside
+Wairarapa,3749119,Outside,0.0,Outside
+Wairarapa,7935705,Outside,0.0,Outside
+Wairarapa,3885238,Outside,0.0,Outside
+Wairarapa,3938928,Outside,0.0,Outside
+Marlborough,3733755,Orange,100.0,Orange
+Marlborough,3718432,Orange,100.0,Yellow
+Marlborough,3597302,Orange,100.0,Orange
+Marlborough,3724459,Orange,100.0,Orange
+Marlborough,3722652,Orange,98.5,Yellow
+Marlborough,3721519,Yellow,99.1,Yellow
+Marlborough,3655198,Orange,100.0,Orange
+Marlborough,3711115,Orange,100.0,Orange
+Marlborough,3706328,Orange,100.0,Yellow
+Marlborough,3730572,Orange,100.0,Orange
+Marlborough,3707252,Yellow,100.0,Yellow
+Marlborough,3714811,Orange,100.0,Orange
+Marlborough,3732401,Orange,100.0,Orange
+Marlborough,3723283,Orange,100.0,Orange
+Marlborough,6522558,Yellow,100.0,Yellow
+Marlborough,3721620,Orange,100.0,Orange
+Marlborough,6657657,Yellow,100.0,Yellow
+Marlborough,3732475,Orange,100.0,Orange
+Marlborough,6625647,Orange,100.0,Orange
+Marlborough,7715928,Orange,100.0,Orange
+Marlborough,3729517,Orange,100.0,Orange
+Marlborough,3732216,Orange,100.0,Orange
+Marlborough,3714842,Orange,100.0,Orange
+Marlborough,7186506,Orange,100.0,Orange
+Marlborough,6749531,Yellow,100.0,Yellow
+Marlborough,3712554,Outside,0.0,Outside
+Marlborough,3731593,Outside,0.0,Outside
+Marlborough,3732452,Outside,0.0,Outside
+Marlborough,3717226,Outside,0.0,Outside
+Marlborough,7955881,Outside,0.0,Outside
+Marlborough,6681224,Outside,0.0,Outside
+Marlborough,3735122,Outside,0.0,Outside
+Marlborough,8854367,Outside,0.0,Outside
+Marlborough,7775428,Outside,0.0,Outside
+Marlborough,3723286,Outside,0.0,Outside
+Marlborough,3727215,Outside,0.0,Outside
+Marlborough,3725119,Outside,0.0,Outside
+Marlborough,6717641,Outside,0.0,Outside
+Marlborough,6549053,Outside,0.0,Outside
+Marlborough,3737800,Outside,0.0,Outside
+Nelson Tasman,6674445,Orange,100.0,Orange
+Nelson Tasman,3640367,Orange,100.0,Orange
+Nelson Tasman,3628662,Yellow,100.0,Yellow
+Nelson Tasman,3620271,Yellow,100.0,Yellow
+Nelson Tasman,3605330,Yellow,100.0,Yellow
+Nelson Tasman,3657995,Yellow,100.0,Yellow
+Nelson Tasman,3598487,Orange,100.0,Orange
+Nelson Tasman,3633735,Orange,100.0,Orange
+Nelson Tasman,6741108,Yellow,100.0,Yellow
+Nelson Tasman,3596528,Orange,99.8,Orange
+Nelson Tasman,3654150,Orange,100.0,Orange
+Nelson Tasman,7158158,Yellow,100.0,Yellow
+Nelson Tasman,3646841,Yellow,100.0,Yellow
+Nelson Tasman,6630632,Orange,100.0,Orange
+Nelson Tasman,3639717,Orange,100.0,Orange
+Nelson Tasman,3646187,Orange,100.0,Orange
+Nelson Tasman,6517011,Yellow,100.0,Yellow
+Nelson Tasman,3656249,Yellow,100.0,Yellow
+Nelson Tasman,3657574,Yellow,100.0,Yellow
+Nelson Tasman,3644691,Orange,100.0,Orange
+Nelson Tasman,3622304,Yellow,100.0,Yellow
+Nelson Tasman,3604164,Orange,100.0,Orange
+Nelson Tasman,3597455,Yellow,100.0,Yellow
+Nelson Tasman,3648813,Orange,100.0,Orange
+Nelson Tasman,7371934,Orange,100.0,Orange
+Nelson Tasman,3634796,Outside,0.0,Outside
+Nelson Tasman,3595024,Outside,0.0,Outside
+Nelson Tasman,6778665,Outside,0.0,Outside
+Nelson Tasman,3620550,Outside,0.0,Outside
+Nelson Tasman,3594575,Outside,0.0,Outside
+Nelson Tasman,3598646,Outside,0.0,Outside
+Nelson Tasman,3627756,Outside,0.0,Outside
+Nelson Tasman,3596022,Outside,0.0,Outside
+Nelson Tasman,3657567,Outside,0.0,Outside
+Nelson Tasman,3644371,Outside,0.0,Outside
+Nelson Tasman,3603830,Outside,0.0,Outside
+Nelson Tasman,8221741,Outside,0.0,Outside
+Nelson Tasman,3643935,Outside,0.0,Outside
+Nelson Tasman,3619551,Outside,0.0,Outside
+Nelson Tasman,3648189,Outside,0.0,Outside
+Christchurch,3460486,Blue,100.0,Blue
+Christchurch,3349344,Blue,100.0,Blue
+Christchurch,3354743,Blue,100.0,Blue
+Christchurch,3550137,Blue,100.0,Blue
+Christchurch,3383438,Blue,100.0,Blue
+Christchurch,8618745,Blue,100.0,Blue
+Christchurch,3523949,Blue,100.0,Blue
+Christchurch,3405804,Blue,100.0,Blue
+Christchurch,3402879,Blue,100.0,Blue
+Christchurch,3349406,Blue,100.0,Blue
+Christchurch,3505161,Blue,100.0,Blue
+Christchurch,3369413,Blue,100.0,Blue
+Christchurch,3391649,Blue,100.0,Blue
+Christchurch,3429201,Blue,100.0,Blue
+Christchurch,3516010,Blue,100.0,Blue
+Christchurch,3326195,Blue,100.0,Blue
+Christchurch,3515731,Blue,100.0,Blue
+Christchurch,3446390,Blue,100.0,Blue
+Christchurch,3527337,Blue,100.0,Blue
+Christchurch,3369942,Blue,100.0,Blue
+Christchurch,3482181,Blue,100.0,Blue
+Christchurch,3362229,Blue,100.0,Blue
+Christchurch,3450408,Blue,100.0,Blue
+Christchurch,6692112,Blue,100.0,Blue
+Christchurch,7242530,Blue,100.0,Blue
+Christchurch,3439777,Outside,0.0,Outside
+Christchurch,3525675,Outside,0.0,Outside
+Christchurch,8364121,Outside,0.0,Outside
+Christchurch,3469351,Outside,0.0,Outside
+Christchurch,3444467,Outside,0.0,Outside
+Christchurch,8952664,Outside,0.0,Outside
+Christchurch,3446003,Outside,0.0,Outside
+Christchurch,3455615,Outside,0.0,Outside
+Christchurch,8735384,Outside,0.0,Outside
+Christchurch,6645579,Outside,0.0,Outside
+Christchurch,3359147,Outside,0.0,Outside
+Christchurch,3315307,Outside,0.0,Outside
+Christchurch,3371789,Outside,0.0,Outside
+Christchurch,3325519,Outside,0.0,Outside
+Christchurch,7138711,Outside,0.0,Outside
