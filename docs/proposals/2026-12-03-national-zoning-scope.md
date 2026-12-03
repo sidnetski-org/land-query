@@ -18,7 +18,8 @@ off the API, so no further pages were read) found zoning not yet used:
 | Tasman District | TDC Planning : TRMP : Land – Zones : Zones | CC BY 4.0 | Not in the 18 Nov survey; whole district (about 39,000 parcels) |
 | Upper Hutt City | District Plan Zones | CC BY 4.0 | Known, "not reached yet" |
 | Rotorua District | Zoning (listed under Co-Lab, owned by Rotorua Lakes Council) | CC BY 4.0 NZ on the council's own item | Operative 2016 plan, updated June 2024; added 3 Dec (about 33,000 parcels) |
-| Co-Lab (Waikato councils' shared service), other items | Residential, Business, Kaitiaki, General Industrial zones; District Plan Zones | "other" (check with the source agency) | Owners and terms still to read; Zones (NPS) is Taupō's, already used |
+| Matamata-Piako District (via Co-Lab) | Residential, Business, Kaitiaki, General Industrial zones (separate layers, May 2026) | none stated on the items (catalogue: "other") | Not usable under the licence basis (SOURCES.md) |
+| Hamilton City (via Co-Lab) | District Plan Zones (operative, March 2022) | none stated on the item (catalogue: "other") | Not usable; and older than Plan Change 12. For the T-35 list |
 | Porirua City | Zones PDP; Zone (Variation 1) | "other" | Already compiled from Porirua's own layers |
 | Whakatāne District | Planning Zones | CC BY 4.0 | The 2016 layer already ruled out (predates the plan) |
 
@@ -40,7 +41,7 @@ plus Māori purpose and future urban). Proposal, to confirm against the Standard
 ## Next steps, cheapest first
 
 1. Done 3 Dec: Tasman and Rotorua added to `pipeline/zoning.py` (Upper Hutt was already in): about +72,000 parcels, from the January build.
-2. Read the other Co-Lab items' owners and terms (ArcGIS item records: `sharing/rest/content/items/ID?f=json`).
+2. Done 3 Dec: the other Co-Lab items are Matamata-Piako's and Hamilton's, with no licence stated (read from their ArcGIS item records).
 3. Read the Planning Standards zone framework (MfE) and write the `zone_standard` table for the 15 councils.
 4. For the ePlan-only councils: check each viewer's terms for automated use and an open-data statement; contact is
    ruled out (project rule 2), so any that need permission go to the owner's T-35 list.
