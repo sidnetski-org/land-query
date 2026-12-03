@@ -96,6 +96,20 @@ def test_map_data_is_gzipped_the_same_bytes_every_build():
     assert open(a, "rb").read() == open(b, "rb").read()   # no time stamp inside: the build id stays stable
     assert gzip.decompress(open(a, "rb").read()) == b"\x01\x02" * 1000
 
+def test_the_fast_encoder_gives_the_same_bytes_as_the_slow_one():
+    # the whole-piece encoder (array functions) must match the per-ring one byte for byte; a first version set the
+    # first ring's hole flag the wrong way round (caught only by comparing full builds)
+    from shapely.geometry import Polygon, MultiPolygon, GeometryCollection, LineString
+    sq = lambda x, y, s: [(x, y), (x + s, y), (x + s, y + s), (x, y + s)]
+    with_hole = Polygon(sq(0, 0, 100), [sq(10, 10, 20), sq(50, 50, 10)])
+    multi = MultiPolygon([Polygon(sq(200, 0, 30)), Polygon(sq(300, 0, 40), [sq(305, 5, 5)])])
+    long_edge = Polygon([(0, 0), (40000, 0), (40000, 10), (0, 10)])   # a step over 32000 half-metres: slow path
+    mixed = GeometryCollection([Polygon(sq(0, 0, 5)), LineString([(0, 0), (1, 1)])])
+    pieces = [[(1, 0, [1.0], with_hole)], [(1, 0, [1.0], with_hole), (2, 3, [2.0], multi), (-1, 9, [-1.0], box(0, 0, 7, 7))],
+              [(5, 1, [0.5], long_edge), (6, 1, [0.5], with_hole)], [(7, 2, [3.0], mixed), (8, 2, [4.0], multi)], []]
+    for items in pieces:
+        assert B.encode(items) == B.encode_slow(items), items
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

@@ -386,6 +386,46 @@ def colour_files(V):
 
 
 def encode(items):
+    """One piece: [(id, council code, [measure values], geometry)] as bytes (see the module docstring). Done for the
+    whole piece at once with shapely's array functions; byte for byte what encode_slow gives, which is still used for
+    the rare piece with a ring of under 3 points, a step too long for int16, or heights (z)."""
+    import shapely
+    if not items: return encode_slow(items)
+    geoms = np.array([g for _, _, _, g in items], dtype=object)
+    if shapely.has_z(geoms).any(): return encode_slow(items)
+    parts, pitem = shapely.get_parts(geoms, return_index=True)
+    poly = shapely.get_type_id(parts) == 3
+    parts, pitem = parts[poly], pitem[poly]
+    rings, rpoly = shapely.get_rings(parts, return_index=True)
+    ritem = pitem[rpoly]
+    starts_poly = np.ones(len(rings), bool)          # a polygon's first ring is its outside, the rest holes
+    if len(rings): starts_poly[1:] = rpoly[1:] != rpoly[:-1]
+    hole = ~starts_poly
+    xy, cring = shapely.get_coordinates(rings, return_index=True)
+    counts = np.bincount(cring, minlength=len(rings))
+    n = counts - 1                                   # the closing point is left out
+    if len(rings) and (n < 3).any(): return encode_slow(items)
+    ends = np.cumsum(counts); keep = np.ones(len(xy), bool); keep[ends - 1] = False
+    pts = np.round(xy[keep] * 2).astype(np.int64)
+    first = np.concatenate([[0], np.cumsum(n)[:-1]]) if len(n) else np.zeros(0, np.int64)
+    d = np.diff(pts, axis=0)
+    inner = np.ones(len(d), bool); inner[first[1:] - 1] = False   # no step from one ring's last point to the next ring
+    st = d[inner]
+    if len(st) and np.abs(st).max() > 32000: return encode_slow(items)
+    ids = [pid for pid, _, _, _ in items]; cc = [c for _, c, _, _ in items]; vals = [v for _, _, v, _ in items]
+    rper = np.bincount(ritem, minlength=len(items))
+    rlen = n.astype(np.int64) | np.where(hole, 0x80000000, 0)
+    starts = pts[first] if len(n) else np.zeros((0, 2), np.int64)
+    nv = int(n.sum())
+    if not len(st): st = np.zeros((0, 2))
+    pad = lambda b: b + b"\0" * (-len(b) % 4)
+    return (b"LQC1" + struct.pack("<3I", len(ids), len(rlen), nv) + np.array(ids, "<i4").tobytes()
+            + np.array(vals, "<f4").reshape(-1).tobytes() + np.array(rlen, "<u4").tobytes()
+            + np.array(starts, "<i4").reshape(-1).tobytes() + pad(np.array(rper, "<u2").tobytes())
+            + pad(np.array(cc, "u1").tobytes()) + st.astype("<i2").tobytes())
+
+
+def encode_slow(items):
     """One piece: [(id, council code, [measure values], geometry)] as bytes (see the module docstring)."""
     ids, cc, vals, rper, rlen, starts, steps = [], [], [], [], [], [], []
     for pid, c, v, g in items:
@@ -395,11 +435,15 @@ def encode(items):
         for r, hole in rings:
             pts = np.round(np.asarray(r.coords)[:-1] * 2).astype(np.int64)
             if len(pts) < 3: pts = np.vstack([pts, pts[-1:] + 1, pts[-1:] + [0, 1]])[:3]
-            out = [pts[0]]
-            for q in pts[1:]:
-                d = q - out[-1]; k = max(1, int(np.ceil(np.abs(d).max() / 32000))); base = out[-1]
-                for j in range(1, k + 1): out.append(base + np.round(d * j / k).astype(np.int64))
-            out = np.array(out)
+            d = np.diff(pts, axis=0)
+            if len(d) == 0 or np.abs(d).max() <= 32000:   # every step fits in int16 as it is (nearly always): no loop
+                out = pts
+            else:                                          # a long edge is cut into steps that fit; each ends on q
+                out = [pts[0]]
+                for q in pts[1:]:
+                    d = q - out[-1]; k = max(1, int(np.ceil(np.abs(d).max() / 32000))); base = out[-1]
+                    for j in range(1, k + 1): out.append(base + np.round(d * j / k).astype(np.int64))
+                out = np.array(out)
             rlen.append(len(out) | (0x80000000 if hole else 0)); starts.append(out[0]); steps.append(np.diff(out, axis=0))
     nv = int(sum(n & 0x7FFFFFFF for n in rlen))
     st = np.concatenate([s for s in steps if len(s)]) if any(len(s) for s in steps) else np.zeros((0, 2))
