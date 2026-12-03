@@ -11,6 +11,7 @@
 set -euo pipefail
 LQ=${LQ:-$HOME/work/projects/land-query}
 NAT=${LQ_NATIONAL:-$HOME/work/projects/land-query-national}
+AREAS=${LQ_AREAS:-$HOME/work/projects/land-query-areas/out/parcel_areas.parquet}   # T-132; left out if missing
 OUT=${OUT:-$HOME/work/projects/landquery-build-full}
 PAGES=${PAGES:-$HOME/work/projects/landquery-pages}
 DATA_URL=${LQ_DATA_URL:-https://landquery-data.seal-relay.workers.dev}
@@ -19,8 +20,14 @@ gh_auth=(-c credential.helper= -c "credential.helper=!f() { echo username=x-acce
 
 if [ "${1:-}" != --no-build ]; then
   cd "$LQ" && git fetch -q origin          # the results branches come from land-query-data
+  A=$(dirname "$(dirname "$AREAS")")   # the area ladder's folder: mb/, nzdep/, out/ (T-132)
+  if [ -s "$A/mb/meshblocks.parquet" ] && [ "$NAT/index.parquet" -nt "$AREAS" ]; then   # a newer index: place it again
+    "$LQ/.venv/bin/python" "$LQ/pipeline/areas.py" build "$NAT/index.parquet" "$A/mb" "$A/nzdep/NZDep2023_MB2023-text.txt" "$A/out" > "$A/build.log" 2>&1 \
+      || echo "area ladder rebuild failed ($A/build.log): the map keeps the last one"
+  fi
   rm -rf "$OUT" && mkdir -p "$OUT"
   ( source "$LQ/.venv/bin/activate"; export LQ_NATIONAL="$NAT" LQ_FULL=1 LQ_DATA_URL="$DATA_URL"
+    [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"
     python3 "$LQ/site/test_site.py" && python3 "$LQ/site/build_map.py" "$OUT/site" ) > "$OUT/build.log" 2>&1
 fi
 build=$(cat "$OUT/site/BUILD.txt")
