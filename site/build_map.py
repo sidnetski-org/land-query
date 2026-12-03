@@ -156,6 +156,11 @@ def clean(v):
     return v
 
 
+def dump_json(obj, path, **kw):
+    """json.dump to a file runs Python's own encoder piece by piece; json.dumps uses the C one: the same text, far faster."""
+    with open(path, "w") as f: f.write(json.dumps(obj, **kw))
+
+
 def write_gz(path, data):
     """Map data is stored gzipped (.bin.gz) and unpacked by the page (DecompressionStream): about half the download.
     The host sends it as it is (application/gzip, never compressed again); mtime 0 keeps the build id stable."""
@@ -311,7 +316,7 @@ def write_search_shards(rows, max_bytes=400_000, start=3):
             else: yield key, [e for _, e in g]
     keys = []
     for key, es in split(entries, start):
-        json.dump(es, open(os.path.join(d, key + ".json"), "w"), separators=(",", ":"), ensure_ascii=False); keys.append(key)
+        dump_json(es, os.path.join(d, key + ".json"), separators=(",", ":"), ensure_ascii=False); keys.append(key)
     print(len(keys), "search files,", len(entries), "entries")
     return sorted(keys)
 
@@ -633,7 +638,7 @@ def main():
                 else:   # a city square too large for one file (Cloudflare: 25 MiB a file): split by parcel id, id % parts
                     for n in range(parts):
                         sub = {k: v for k, v in det.items() if int(k) % parts == n}
-                        json.dump(sub, open(os.path.join(OUT, "data", "detail", f"{key}~{n}.json"), "w"), separators=(",", ":"), ensure_ascii=False)
+                        dump_json(sub, os.path.join(OUT, "data", "detail", f"{key}~{n}.json"), separators=(",", ":"), ensure_ascii=False)
                     DETAIL_PARTS[key] = parts
         print(f"level {name}: {len(index)} pieces, {total / 1e6:.1f} MB", flush=True)
         return dict(side=side, tol=tol, pieces=index)
@@ -662,12 +667,12 @@ def main():
         for pid, x, y, c, app, adr in search_rows():
             srch["id"].append(pid); srch["x"].append(round(x)); srch["y"].append(round(y)); srch["c"].append(c)
             srch["t"].append((app or "") + ("|" + adr if adr else ""))
-        json.dump(srch, open(os.path.join(OUT, "data", "search.json"), "w"), separators=(",", ":"), ensure_ascii=False)
+        dump_json(srch, os.path.join(OUT, "data", "search.json"), separators=(",", ":"), ensure_ascii=False)
     else:
         # served from Cloudflare (20,000 files, D-29): fewer, larger files (about 3,400 of up to 1 MB, from two letters on)
         meta["search_keys"] = write_search_shards(search_rows(), 1_000_000, 2) if FULL else write_search_shards(search_rows())
     if DETAIL_PARTS: meta["detail_parts"] = DETAIL_PARTS
-    json.dump(meta, open(os.path.join(OUT, "data", "meta.json"), "w"), separators=(",", ":"))
+    dump_json(meta, os.path.join(OUT, "data", "meta.json"), separators=(",", ":"))
     here = os.path.dirname(os.path.abspath(__file__))
     # the data's own name: a hash of every data file, so a build whose data has not changed keeps its folder on R2 and
     # browsers keep their copies (map.js adds it to every data file); the script gets a stamp per build
