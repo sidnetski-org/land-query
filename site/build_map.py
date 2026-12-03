@@ -183,14 +183,15 @@ def parcels():
     want = set(MKEYS) | set(NATIONAL_AS) | set(NOTE_FIELDS) | {"parcel_id", "appellation", "parcel_intent", "rep_x", "rep_y", "address", "territorial_authority", "water_pct"}
     keep = [c for c in cols if c in want]
     where = f"WHERE parcel_id IN (SELECT parcel_id FROM '{pilot}')" if pilot else ""
-    for r in con.sql(f"SELECT {', '.join(keep)} FROM {src} {where}").fetchall():
+    # ORDER BY: a parallel join returns rows in any order, and parcel order sets the bytes of every piece (data id)
+    for r in con.sql(f"SELECT {', '.join(keep)} FROM {src} {where} ORDER BY parcel_id").fetchall():
         row = dict(zip(keep, r)); pid = row.pop("parcel_id")
         WATER_PCT[pid] = row.get("water_pct")   # measured water share (None: unknown); parcels above 0 get their sea part drawn (T-117)
         for a, b in NATIONAL_AS.items():
             if a in row: row[b] = row.pop(a)
         row["c"] = "n"; P[pid] = row
     if pilot:
-        for pid, x, y, a, w in con.sql(f"SELECT parcel_id, rep_x, rep_y, area_m2, water_pct FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}')").fetchall():
+        for pid, x, y, a, w in con.sql(f"SELECT parcel_id, rep_x, rep_y, area_m2, water_pct FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}') ORDER BY parcel_id").fetchall():
             P[pid] = dict(c="n", rep_x=x, rep_y=y, area_m2=a)
             if w: WATER_PCT[pid] = w
         for c in keep:
