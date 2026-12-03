@@ -497,13 +497,20 @@ def sea_parts(P, geoms, water_pct, land):
     water, None, draws nothing). The outline is clipped to each parcel first (T-117, T-119)."""
     from shapely import STRtree, clip_by_rect
     from shapely.ops import unary_union
+    return [sea for _, sea in sea_parts_by_parcel(P, geoms, water_pct, land)]
+
+
+def sea_parts_by_parcel(P, geoms, water_pct, land):
+    """sea_parts as (parcel id, sea part) pairs, in P's order."""
+    from shapely import STRtree, clip_by_rect
+    from shapely.ops import unary_union
     lt = STRtree(land) if land else None; out = []
     for pid in P:
         g = geoms.get(pid)
         if g is None or not water_pct.get(pid) or lt is None: continue
         near = [c for c in (clip_by_rect(land[i], *g.bounds) for i in lt.query(g)) if not c.is_empty]
         sea = g.difference(unary_union(near)) if near else g
-        if not sea.is_empty and sea.area > 1: out.append(sea)
+        if not sea.is_empty and sea.area > 1: out.append((pid, sea))
     return out
 
 
@@ -677,12 +684,44 @@ def main():
     land = LAND
     from shapely import STRtree as _T
     from shapely.ops import unary_union as _U
-    seas = sea_parts(P, geoms, WATER_PCT, land); waters += seas; n_sea = len(seas)
+    # piece cache (LQ_CACHE, incremental build step 2): a piece whose inputs are unchanged since a build that drew it is
+    # linked from there instead of drawn again; the inputs are fingerprinted below, the drawing code by its own text
+    import hashlib, inspect, pickle, shapely
+    cache_dir = os.environ.get("LQ_CACHE")
+    hb = lambda b: hashlib.blake2b(b, digest_size=16).digest()
+    draw_id = hb("\0".join([inspect.getsource(f) for f in (main, encode, level_shapes, square, write_gz, sea_parts, sea_parts_by_parcel)] +
+                           [repr((ORIGIN, LEVELS, WATER, COUNCILS, CELLS)), shapely.geos_version_string, np.__version__]).encode())
+    shash = {pid: hb(b) for pid, b in shapes.items()}
+    if cache_dir:
+        os.makedirs(os.path.join(cache_dir, "pieces"), exist_ok=True)
+        land_id = hb(b"".join(hb(g.wkb) for g in land))
+        sf = os.path.join(cache_dir, "seas.pkl")
+        old = pickle.load(open(sf, "rb")) if os.path.exists(sf) else {}
+        if old.get("id") != (draw_id, land_id): old = {}
+        want = [pid for pid in P if geoms.get(pid) is not None and WATER_PCT.get(pid)]   # those sea_parts draws for
+        todo = {pid: P[pid] for pid in want if pid not in old.get("p", {}) or old["p"][pid][0] != shash[pid]}
+        got = dict(sea_parts_by_parcel(todo, geoms, WATER_PCT, land))
+        new = {pid: (shash[pid], got[pid].wkb if pid in got else b"") for pid in todo}
+        keep = {pid: (old["p"][pid] if pid not in new else new[pid]) for pid in want}
+        seas = [wkb.loads(keep[pid][1]) for pid in want if keep[pid][1]]
+        tmp = sf + ".tmp"; pickle.dump(dict(id=(draw_id, land_id), p=keep), open(tmp, "wb")); os.replace(tmp, sf)
+        print(f"sea parts: {len(todo)} parcels drawn, {len(want) - len(todo)} from the cache")
+    else: seas = sea_parts(P, geoms, WATER_PCT, land)
+    waters += seas; n_sea = len(seas)
+    whash = [hb(g.wkb) for g in waters]
+    pos = {pid: k for k, pid in enumerate(P)}
+    REC = np.zeros(len(P), dtype=[("place", "<i8"), ("c", "<i8"), ("h", "S16"), ("a", "<f8"), ("x", "<f8"), ("y", "<f8")])
+    for pid, k in pos.items():
+        p = P[pid]; a = p.get("area_m2")
+        REC[k] = (place(pid), COUNCILS[p["c"]], shash.get(pid, b""), np.nan if a is None else a, p["rep_x"], p["rep_y"])
+    used, hits = {}, [0, 0]   # fingerprint -> [index entry, unzipped size] for this build; drawn, linked
+    mf = os.path.join(cache_dir, "pieces.json") if cache_dir else None
+    cached = json.load(open(mf)) if mf and os.path.exists(mf) else {}
     print(n_sea, "parcels with sea drawn over them")
     nanv = [-1.0]   # water: no parcel
     def write_level(name, side, tol, pids_in, with_water, cells=None, detail=False):
         os.makedirs(os.path.join(OUT, "data", f"L{name}"))
-        pieces, wet, blended = {}, {}, {}
+        pieces, wet, blended, wetid = {}, {}, {}, {}
         for pid in pids_in:
             p = P[pid]; k = (int((p["rep_x"] - ORIGIN[0]) // side), int((p["rep_y"] - ORIGIN[1]) // side))
             pieces.setdefault(k, []).append(pid)
@@ -690,30 +729,46 @@ def main():
             for q in range(len(cells["area"])):
                 k = (int((cells["x"][q] - ORIGIN[0]) // side), int((cells["y"][q] - ORIGIN[1]) // side))
                 blended.setdefault(k, []).append(q); pieces.setdefault(k, [])
-        for g in (waters if with_water else []):   # water, simplified for this level; anything smaller than about a pixel there is left out
+        for wi, g in enumerate(waters if with_water else []):   # water, simplified for this level; anything smaller than about a pixel there is left out
             if g.area < 4 * tol * tol: continue
             rp = g.representative_point(); k = (int((rp.x - ORIGIN[0]) // side), int((rp.y - ORIGIN[1]) // side))
             sg = g.simplify(tol, preserve_topology=True)
-            if not sg.is_empty: wet.setdefault(k, []).append(sg); pieces.setdefault(k, [])
+            if not sg.is_empty: wet.setdefault(k, []).append(sg); wetid.setdefault(k, []).append(wi); pieces.setdefault(k, [])
         index, total = {}, 0
         for (i, j), pids in sorted(pieces.items()):
-            items, bb = [], [math.inf, math.inf, -math.inf, -math.inf]
-            shapes = level_shapes([geoms.get(pid) for pid in pids], [P[pid] for pid in pids], tol)
-            for pid, g in zip(pids, shapes):
-                p = P[pid]
-                b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
-                v = [float(place(pid))]   # the parcel's place in the value files (exact in float32 up to 16.7 million)
-                items.append((pid, COUNCILS[p["c"]], v, g))   # water is drawn over parcels from the water layers, not by parcel
-            for q in blended.get((i, j), []):   # a blended cell: never selected (id -2)
-                g = square(cells["x"][q], cells["y"][q], cells["area"][q])
-                b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
-                items.append((-2, int(cells["c"][q]), [float(cells["place"][q])], g))
-            for g in wet.get((i, j), []):
-                b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
-                items.append((-1, WATER, nanv, g))
-            blob = encode(items); key = f"{i}_{j}"
-            write_gz(os.path.join(OUT, "data", f"L{name}", key + ".bin.gz"), blob)
-            index[key] = [round(x) for x in bb] + [len(pids)]; total += len(blob)
+            key = f"{i}_{j}"; fp = None
+            if cache_dir:   # everything that sets this piece's bytes
+                h = hashlib.blake2b(draw_id + f"|{name}|{side}|{tol}|{key}|{len(pids)}".encode(), digest_size=20)
+                h.update(np.asarray(pids, "<i8").tobytes()); h.update(REC[np.fromiter((pos[pid] for pid in pids), "i8", len(pids))].tobytes())
+                qs = np.asarray(blended.get((i, j), []), "i8")
+                if len(qs): h.update(np.stack([cells[f][qs].astype("<f8") for f in ("x", "y", "area", "c", "place")]).tobytes())
+                h.update(b"".join(whash[w] for w in wetid.get((i, j), [])))
+                fp = h.hexdigest(); cf = os.path.join(cache_dir, "pieces", fp + ".bin.gz"); ent = used.get(fp) or cached.get(fp)
+                if ent and os.path.exists(cf):
+                    os.link(cf, os.path.join(OUT, "data", f"L{name}", key + ".bin.gz"))
+                    index[key] = ent[0]; used[fp] = ent; total += ent[1]; hits[0] += 1
+            if fp is None or key not in index:
+                hits[1] += 1
+                items, bb = [], [math.inf, math.inf, -math.inf, -math.inf]
+                shapes = level_shapes([geoms.get(pid) for pid in pids], [P[pid] for pid in pids], tol)
+                for pid, g in zip(pids, shapes):
+                    p = P[pid]
+                    b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
+                    v = [float(place(pid))]   # the parcel's place in the value files (exact in float32 up to 16.7 million)
+                    items.append((pid, COUNCILS[p["c"]], v, g))   # water is drawn over parcels from the water layers, not by parcel
+                for q in blended.get((i, j), []):   # a blended cell: never selected (id -2)
+                    g = square(cells["x"][q], cells["y"][q], cells["area"][q])
+                    b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
+                    items.append((-2, int(cells["c"][q]), [float(cells["place"][q])], g))
+                for g in wet.get((i, j), []):
+                    b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
+                    items.append((-1, WATER, nanv, g))
+                blob = encode(items)
+                write_gz(os.path.join(OUT, "data", f"L{name}", key + ".bin.gz"), blob)
+                index[key] = [round(x) for x in bb] + [len(pids)]; total += len(blob)
+                if fp:   # kept for the next build (written beside, then linked, so a stopped build leaves no half file)
+                    tmp = cf + ".tmp"; open(tmp, "wb").write(open(os.path.join(OUT, "data", f"L{name}", key + ".bin.gz"), "rb").read())
+                    os.replace(tmp, cf); used[fp] = [index[key], len(blob)]
             if detail and pids:   # the side panel's values, in the same squares as full detail
                 full = [pid for pid in pids if DETAIL_IDS is None or pid in DETAIL_IDS]
                 det = {str(pid): [clean(P[pid].get(f)) for f in DETAIL] for pid in full}
@@ -744,6 +799,11 @@ def main():
             gone, cells = blends[li]
             meta["levels"].append(write_level(li, side, tol, [pid for pid in P if pid not in gone], True, cells))
         else: meta["levels"].append(write_level(li, side, tol, list(P), True))
+    if cache_dir:   # keep only this build's pieces
+        tmp = mf + ".tmp"; dump_json(used, tmp); os.replace(tmp, mf)
+        for f in os.listdir(os.path.join(cache_dir, "pieces")):
+            if f.endswith(".bin.gz") and f[:-7] not in used: os.remove(os.path.join(cache_dir, "pieces", f))
+        print(f"pieces: {hits[0]} from the cache, {hits[1]} drawn")
     def search_rows():
         for pid, p in P.items():
             if not isdet(pid): continue

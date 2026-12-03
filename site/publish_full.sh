@@ -37,6 +37,10 @@ if [ "${1:-}" != --no-build ]; then
   ( source "$LQ/.venv/bin/activate"; export LQ_NATIONAL="$NAT" LQ_FULL=1 LQ_DATA_URL="$DATA_URL"
     [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"
     export LQ_LAYERS="${LQ_LAYERS:-$HOME/work/projects/land-query-layers}"   # water, land and coastline saved once per national index (4 Dec); delete a file there to fetch it again
+    # incremental build (4 Dec): places kept from build to build and unchanged pieces linked from the last build;
+    # delete this folder to force a full build (the output is byte for byte the same either way)
+    export LQ_PLACES="${LQ_STATE:-$HOME/work/projects/land-query-state}/places.npz" LQ_CACHE="${LQ_STATE:-$HOME/work/projects/land-query-state}/cache"
+    mkdir -p "$(dirname "$LQ_PLACES")"
     python3 "$LQ/site/test_site.py" && python3 "$LQ/site/build_map.py" "$OUT/site" ) > "$OUT/build.log" 2>&1
 fi
 if [ "${1:-}" = --no-build ]; then   # the page code from this clone, stamped with its hash so browsers fetch it again

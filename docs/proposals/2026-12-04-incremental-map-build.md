@@ -67,3 +67,11 @@ Stable places coded (stable_places; LQ_PLACES state file). Without a state file 
 data id e5263e4496236610, the same as main. With state, from the 2026-11-21 index to the 2026-12-02 one (same water
 snapshot): pieces changed L0 317/4,825, L1 211/1,400, L2 69/140, L3-5 28/61 (10% of pieces in all); detail 1,096/4,370;
 value files 47/47; search 2,108/3,362 (shard splits move: next). Build time unchanged (737 s) until the piece cache.
+
+## Piece cache measured (4 Dec)
+Fingerprint per piece (parcel ids, places, councils, shape hashes, areas, points; blended cells; water shape hashes;
+the drawing code's own text, GEOS and numpy versions); sea parts cached per parcel. Same data id in every case
+(56afa1d6d2c4a10d): cold cache 753 s; warm, nothing changed 298 s; after the 11-day index change 526 s (736 of 6,426
+pieces drawn, 147 sea parts). On in publish_full.sh (state in ~/work/projects/land-query-state; delete it for a full
+build). The first publish with it numbers places afresh with spare room: a new data id once. Left (step 3): ~300 s
+that runs over every parcel each build (search shards 114, clean() 110, colour arrays 62, water simplified at every level).
