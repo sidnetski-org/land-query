@@ -193,9 +193,9 @@ function fillArray(pidx){ const a = new Float32Array(pidx.length);
   const cat = SCALES[curKey] && SCALES[curKey].cat;   // a category's place (1, 2, ...) is passed as it is
   for(let v=0; v<pidx.length; v++){ const i = pidx[v], q = cur && i >= 0 && i < cur.length ? cur[i] : 0; a[v] = q ? (cat ? q : (q - 1) / 65534) : -1e30; /* 0: no value */ } return a; }
 function fillValues(P){ gl.bindBuffer(gl.ARRAY_BUFFER, P.vbuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, fillArray(P.pidx)); }
-function piece(level, key){ const id = level + '/' + key; let P = pieces.get(id);
+function piece(level, key, ahead=false){ const id = level + '/' + key; let P = pieces.get(id);
   if(!P){ P = {id, level, key, state:'loading'}; pieces.set(id, P);
-    fetch(DATA + `L${level}/${key}.bin` + V).then(r=>{ if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    fetch(DATA + `L${level}/${key}.bin` + V, ahead ? {priority: 'low'} : {}).then(r=>{ if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
       .then(buf => worker.postMessage({key:id, buf, M, OX, OY}, [buf])).catch(()=>{ P.state = 'failed'; }); }
   P.used = frame; return P; }
 function piecesFor(level, x0, y0, x1, y1){ const out = [];
@@ -257,7 +257,7 @@ function trimTiles(keep){ if(tiles.size <= 120) return; const list = [...tiles.e
   for(const [k, t] of list.slice(0, tiles.size-120)){ gl.deleteTexture(t.tex); tiles.delete(k); } }
 
 // ---- a frame
-let frame = 0, pending = false;
+let frame = 0, pending = false, aheadMore = false;
 function draw(){ if(pending) return; pending = true; requestAnimationFrame(()=>{ pending = false; try { render(); } catch(e){ say('The map could not be drawn (' + (e && e.message || e) + '). Please report this message.'); } }); }
 function quad(t, alpha){ const T = BASE / 2**t.z, x0 = OX + t.i*T, y0 = OY + t.j*T;
   const cx = x => (sx(x)/W)*2-1, cy = y => 1-(sy(y)/H)*2;
@@ -281,6 +281,14 @@ function render(){
   // the nearer level first, so it is ready first
   const order = t < .5 ? [za, zb] : [zb, za], wants = {};
   for(const z of order) wants[z] = ensureTiles(z, vx0, vy0, vx1, vy1, keep, state);
+  // ahead (owner 2026-12-03: zooming should show no wait): once this view is complete, the next finer level's pieces
+  // are downloaded at low priority and its tiles drawn a couple per frame, so zooming in finds them ready
+  if(!state.waiting && zb < ZMAX){ const zn = zb + 1, ln = levelFor(zn);
+    const next = setsFor(ln).flatMap(s => piecesFor(s, vx0, vy0, vx1, vy1).map(k => [s, k]));
+    if(next.length <= 6){   // not the whole country's next level at once (tens of MB); drawing its tiles would fetch them too
+      for(const [s, k] of next) piece(s, k, true);
+      const ahead = {budget: 2, waiting: false}; ensureTiles(zn, vx0, vy0, vx1, vy1, keep, ahead);
+      if(ahead.waiting && ahead.budget === 0) aheadMore = true; } }   // more tiles to draw: another frame (pieces still loading call draw when they arrive)
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(...hex(css('--sea')), 1); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.useProgram(QUAD.p); gl.uniform1i(QUAD.u.tex, 0); gl.activeTexture(gl.TEXTURE0); gl.bindVertexArray(null);
@@ -325,7 +333,7 @@ function render(){
   gl.disable(gl.BLEND);
   overlay();
   trimTiles(keep); trimPieces();
-  if(waiting || fading) draw();
+  if(waiting || fading || aheadMore){ aheadMore = false; draw(); }
   if(waiting && !loadedOnce) say('Loading parcels for this area…'); else if(!waiting && !loadedOnce){ loadedOnce = true; say(status()); }
 }
 let loadedOnce = false;
