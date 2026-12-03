@@ -122,6 +122,28 @@ def test_the_fast_encoder_gives_the_same_bytes_as_the_slow_one():
             items.append((q, rnd.randint(0, 9), [rnd.random()], g))
         assert B.encode(items) == B.encode_slow(items), items
 
+def test_outside_layers_are_fetched_once_and_the_saved_copy_is_drawn_the_same():
+    from shapely.geometry import Polygon
+    calls = []
+    lake = Polygon([(0.1, 0.2), (10.123456789, 0.3), (5.5, 7.000000001)])
+    real = B.coastline, B.water, B.land_outline, B.NATIONAL, os.environ.get("LQ_LAYERS")
+    B.coastline = lambda b: calls.append("c") or [[[0, 0, 5, 0, 5, 5]]]
+    B.water = lambda b: calls.append("w") or [(lake, True)]
+    B.land_outline = lambda b: calls.append("l") or [box(0, 0, 3, 3)]
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            B.NATIONAL = None; os.environ["LQ_LAYERS"] = d
+            first = B.outside_layers((0, 0, 10, 10)); second = B.outside_layers((0, 0, 10, 10))
+            assert calls == ["c", "w", "l"]   # the second build reads the saved copy
+            assert first[0] == second[0] and first[1][0][0].equals_exact(lake, 0) and second[1][0][0].wkb == lake.wkb and second[1][0][1] is True
+            assert first[2][0].wkb == second[2][0].wkb
+            B.outside_layers((0, 0, 10, 11)); assert len(calls) == 6   # other bounds: fetched again
+    finally:
+        B.coastline, B.water, B.land_outline, B.NATIONAL, old = real
+        if old is None: os.environ.pop("LQ_LAYERS", None)
+        else: os.environ["LQ_LAYERS"] = old
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

@@ -204,7 +204,7 @@ def parcels():
         if FULL:
             global NAT
             sel = [c for c in ["appellation", "parcel_intent", "address", "territorial_authority"] + [c for c in keep if NATIONAL_AS.get(c, c) in MKEYS or c in NOTE_FIELDS] if c in cols]
-            NAT = con.sql(f"SELECT parcel_id, {', '.join(sel)} FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}')").df()
+            NAT = con.sql(f"SELECT parcel_id, {', '.join(sel)} FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}') ORDER BY parcel_id").df()   # ORDER BY: search files list these rows in this order (4 Dec: two builds differed in 2,938 search files, same rows)
             NAT = NAT.rename(columns=NATIONAL_AS).set_index("parcel_id")
             for c in AREA_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
                 if c in NAT.columns: NAT[c] = NAT[c].astype(object).where(NAT[c].notna(), None)
@@ -567,6 +567,30 @@ def water(bounds):
     return out
 
 
+def outside_layers(bounds):
+    """(coastline for meta, water, land outline): fetched from LINZ, or with LQ_LAYERS set, read from that folder's saved
+    copy for this national index and bounds (saved on the first build that needs it). Two builds of the same index then
+    draw the same water (3 Dec: live fetches differed in 15 sea pieces) and skip about 5 minutes of fetching."""
+    import hashlib, pickle
+    from shapely import wkb as _w
+    snap = os.environ.get("LQ_LAYERS")
+    if not snap: return coastline(bounds), water(bounds), land_outline(bounds)
+    built = json.load(open(os.path.join(NATIONAL, "provenance.json")))["built"] if NATIONAL else "pilot"
+    key = hashlib.sha256(json.dumps([1, built, list(bounds), bool(NATIONAL), FULL]).encode()).hexdigest()[:16]
+    f = os.path.join(snap, f"layers-{key}.pkl.gz")
+    if os.path.exists(f):
+        d = pickle.loads(gzip.decompress(open(f, "rb").read()))
+        print("outside layers from", f)
+        return d["coast"], [(_w.loads(b), lake) for b, lake in d["water"]], [_w.loads(b) for b in d["land"]]
+    coast, wat, land = coastline(bounds), water(bounds), land_outline(bounds)
+    d = dict(built=built, bounds=list(bounds), coast=coast, water=[(_w.dumps(g), lake) for g, lake in wat], land=[_w.dumps(g) for g in land])
+    os.makedirs(snap, exist_ok=True); tmp = f + ".tmp"
+    open(tmp, "wb").write(gzip.compress(pickle.dumps(d), 6)); os.replace(tmp, f)
+    print("outside layers saved to", f)
+    # the saved copy is what is drawn, so this build matches the next one that reads it (WKB keeps every coordinate)
+    return coast, [(_w.loads(b), lake) for b, lake in d["water"]], [_w.loads(b) for b in d["land"]]
+
+
 def main():
     if os.path.exists(OUT): shutil.rmtree(OUT)
     os.makedirs(os.path.join(OUT, "data", "detail"))
@@ -596,20 +620,21 @@ def main():
             c = np.full(ncell, np.nan, "f4")
             for li, (_, cells) in blends.items(): c[cells["place"] - nd] = cells["vals"][k]
             V[k] = np.concatenate([V[k][:nd], c, V[k][nd:]])
+    COAST, WATERS, LAND = outside_layers(bounds)
     meta = dict(origin=ORIGIN, levels=[], measures=["index"], colours=colour_files(V), councils=list(COUNCILS),
                 detail_fields=DETAIL, notes=NOTES, stats=stats, national=bool(NATIONAL), full=FULL,
-                bounds=bounds, parcels=len(P), land=coastline(bounds))
+                bounds=bounds, parcels=len(P), land=COAST)
     if NATIONAL: meta["fit"] = [1060000, 4730000, 2100000, 6200000]   # the North, South and Stewart islands
     del V
     # Topo50 lakes and LINZ's river areas (1:50k) are drawn whole, over the parcels. Three rules that cut them where
     # they overlap land parcels each erased real water (small lakes in farm parcels, rivers whose banks are parcel
     # boundaries), so none is used: an edge can stray a few metres over a section, and the legend says edges are
     # approximate. Each parcel's own water share is measured separately (national index water_pct) (T-109 to T-116)
-    waters = [g for g, _ in water(bounds) if not g.is_empty and g.area > 1]
+    waters = [g for g, _ in WATERS if not g.is_empty and g.area > 1]
     print(len(waters), "water polygons, drawn whole")
     # the sea inside parcels (seabed and marina parcels, tidal flats) is drawn as water too: each parcel's part outside
     # LINZ's land outline (at 5 m, as the national index measures it) (T-117)
-    land = land_outline(bounds)
+    land = LAND
     from shapely import STRtree as _T
     from shapely.ops import unary_union as _U
     seas = sea_parts(P, geoms, WATER_PCT, land); waters += seas; n_sea = len(seas)
