@@ -1,0 +1,52 @@
+# Walking distances (T-135), 4 Dec 2026
+
+Goal: for every parcel in the national index, the walking distance along OpenStreetMap paths and roads to the nearest
+school, bus stop, supermarket, GP, park and the coast, and which one it is. Owner's OK 2026-12-03: network distance
+only, never straight-line; no routes or directions (the page may link out to a map); published as a separate file
+under the ODbL beside the CC BY data.
+
+## Source
+Geofabrik's New Zealand extract of OpenStreetMap (download.geofabrik.de, .osm.pbf, checked against its md5), read with
+pyosmium. Licence ODbL 1.0, attribution "© OpenStreetMap contributors". The extract's timestamp goes in the output's
+provenance. Saved in ~/work/projects/land-query-walk/osm (outside the repository).
+
+## Walking network
+- Ways with a `highway` tag a person can walk on: footway, path, pedestrian, steps, living_street, residential,
+  unclassified, service, track, tertiary(_link), secondary(_link), primary(_link), trunk(_link), cycleway, bridleway,
+  road. Left out: motorway(_link), construction, proposed, abandoned, platform, raceway, bus_guideway.
+- Left out where `foot=no`, or `access=no|private` without `foot=yes|designated|permissive`.
+- Undirected (walking ignores oneway). Edge length: straight segment length in NZTM2000 between consecutive nodes.
+- Disconnected islands of the network stay in; a parcel on one simply finds nothing within reach.
+
+## Places (sources)
+| measure | OSM tags | as |
+|---|---|---|
+| school | amenity=school | point or area |
+| bus stop | highway=bus_stop; public_transport=platform with bus=yes | point |
+| supermarket | shop=supermarket | point or area |
+| GP | amenity=doctors; healthcare=doctor | point or area |
+| park | leisure=park | area |
+| coast | natural=coastline | line |
+
+A point joins the network at its nearest network node within 200 m (that short leg counted in the distance). An area
+or line joins at every network node inside it or within 30 m of its edge (leg 0; for a large park, the walk ends at its
+edge, not its middle). A place that reaches no node is listed in the provenance as unreached.
+
+## Parcels
+Each parcel's representative point (rep_x, rep_y) joins the network at its nearest node within 500 m; that leg is added
+(it is the walk from the parcel to the street, not a shortcut between places). No node within 500 m: no value.
+
+## Distance
+One multi-source shortest-path run per measure on the whole network (scipy.sparse.csgraph.dijkstra, min_only, with
+the places as virtual sources carrying their join legs), cut at 10 km: further is "over 10 km" (no value). Output per
+parcel: distance in metres (rounded to 10 m) and the nearest place's OSM id and name.
+
+## Output
+~/work/projects/land-query-walk/out/parcel_walk.parquet (one row per parcel) and walk.json (provenance: extract date,
+counts, unreached places, method, licence). Published as its own file with the ODbL notice; joined into the map and
+query service only as a separate, attributed layer (later steps).
+
+## Checks
+- Synthetic graph test: known distances, an area source, an island, the 10 km cut.
+- Spot checks on a handful of real parcels against a map by hand (recorded here).
+- Distance never below the straight-line distance between parcel point and place (a test over all parcels).
