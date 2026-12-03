@@ -287,7 +287,11 @@ function render(){
   // are downloaded at low priority and its tiles drawn a couple per frame, so zooming in finds them ready
   if(!state.waiting && zb < ZMAX){ const zn = zb + 1, ln = levelFor(zn);
     const next = setsFor(ln).flatMap(s => piecesFor(s, vx0, vy0, vx1, vy1).map(k => [s, k]));
-    if(next.length <= 6){   // not the whole country's next level at once (tens of MB); drawing its tiles would fetch them too
+    // not the whole country's next level at once (tens of MB); drawing its tiles would fetch them too. Counted are only
+    // pieces not yet asked for, so a wide screen or a level switch (7 pieces in Dunedin at 460 px: a 0.76 s wait,
+    // measured 2026-12-03) still gets its next level ready
+    const fresh = next.filter(([s, k]) => !pieces.has(s + '/' + k)).length;
+    if(fresh <= 24 && next.length <= 48){
       for(const [s, k] of next) piece(s, k, true);
       const ahead = {budget: 2, waiting: false}; ensureTiles(zn, vx0, vy0, vx1, vy1, keep, ahead);
       if(ahead.waiting && ahead.budget === 0) aheadMore = true; } }   // more tiles to draw: another frame (pieces still loading call draw when they arrive)
