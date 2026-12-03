@@ -38,6 +38,10 @@ if [ "${1:-}" != --no-build ]; then
     [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"
     python3 "$LQ/site/test_site.py" && python3 "$LQ/site/build_map.py" "$OUT/site" ) > "$OUT/build.log" 2>&1
 fi
+if [ "${1:-}" = --no-build ]; then   # the page code from this clone, stamped with its hash so browsers fetch it again
+  cp "$LQ/site/map.js" "$OUT/site/map.js"
+  sed -i -E "s/map\.js\?v=[0-9a-zA-Z]+/map.js?v=$(sha256sum "$OUT/site/map.js" | cut -c1-12)/" "$OUT/site/index.html"
+fi
 build=$(cat "$OUT/site/BUILD.txt")
 grep -q "builds/$build/" "$OUT/site/index.html" || { echo "the page does not point at builds/$build/"; exit 1; }
 

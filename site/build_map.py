@@ -675,9 +675,12 @@ def main():
     dump_json(meta, os.path.join(OUT, "data", "meta.json"), separators=(",", ":"))
     here = os.path.dirname(os.path.abspath(__file__))
     # the data's own name: a hash of every data file, so a build whose data has not changed keeps its folder on R2 and
-    # browsers keep their copies (map.js adds it to every data file); the script gets a stamp per build
+    # browsers keep their copies (map.js adds it to every data file); the script's stamp is a hash of its own text, so
+    # a changed map.js reaches browsers even when the data (and so the build) is the same (3 Dec: a page-only publish
+    # kept the old stamp and browsers kept the old script); publish_full.sh --no-build stamps the same way
     build = data_id(os.path.join(OUT, "data"))
-    stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime())
+    import hashlib
+    stamp = hashlib.sha256(open(os.path.join(here, "map.js"), "rb").read()).hexdigest()[:12]
     page = open(os.path.join(here, "map.html")).read()
     assert '<script src="map.js"></script>' in page
     data_url = os.environ.get("LQ_DATA_URL")   # the data on R2 (D-26): under builds/{build}/, so a page and its data always match
