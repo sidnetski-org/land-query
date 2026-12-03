@@ -186,6 +186,7 @@ islands, so their height columns are empty; nor do LINZ's building outlines reac
 | `zone` | published | The district plan zone covering most of the parcel, in the council's own words; empty where the council does not publish zoning under an open licence (most of the country for now) or no zone reaches the parcel |
 | `zone_share_pct` | derived | The share of the parcel in that zone: under 100 where the parcel lies across zones |
 | `zone_class` | derived | A broad class of the zone for comparing councils: residential, rural, business, industrial, open space, special purpose, infrastructure or other, from the zone's name |
+| `zone_standard` | derived | The National Planning Standards (2019) zone the plan's zone is, by name only (for example "GRZ" or "Residential Medium Density" gives "Medium Density Residential Zone"); empty for a plan's own zones that are not Standards zones (older plans): no equivalence is guessed. From the January 2027 build |
 | `zone_plan` | published | The plan the zone comes from and its status, for example "Far North Proposed District Plan, decisions version (subject to appeal)" |
 | `easements_n`, `land_covenants_n` | derived | LINZ easement and covenant parcels (non-primary parcels) overlapping the parcel by more than 1 m². 0 means none surveyed as a parcel, not none at all; empty when the build had no bulk download |
 | `unit_id` | published | In the query service: LINZ's parcel id (`parcel_id`) |

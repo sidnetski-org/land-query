@@ -657,6 +657,10 @@ def test_a_parcel_takes_the_zone_covering_most_of_it_where_a_council_publishes_z
     assert rows[3]["zone"] is None
     assert ZN.zone_class("Specific Purpose (School)") == "special purpose" and ZN.zone_class("OS8") == "open space" and ZN.zone_class("") is None
     assert ZN.zone_class("Transport") == "infrastructure" and ZN.zone_class("Industrial Park") == "industrial" and ZN.zone_class("Village") == "residential"
+    assert rows[1]["zone_standard"] is None   # Christchurch's own zone name: no Standards zone guessed (T-133)
+    assert ZN.zone_standard("GRZ") == "General Residential Zone" and ZN.zone_standard("Residential Medium Density") == "Medium Density Residential Zone"
+    assert ZN.zone_standard("Special Purpose - Port Zone") == "Port Zone" and ZN.zone_standard("Māori Purpose - Rural") == "Māori Purpose Zone"
+    assert ZN.zone_standard("Specific Purpose (Lyttelton Port)") is None and ZN.zone_standard("Urban Residential 2 Zone") is None and ZN.zone_standard("") is None
     assert ZN.zone_class("Rural 1 deferred Heavy Industrial") == "rural" and ZN.zone_class("Haumoana Te Awanga Deferred Residential") == "residential"
     assert ZN.tidy("Medium_Density_ResidentialMedium_Density_Residential") == "Medium Density Residential"
 

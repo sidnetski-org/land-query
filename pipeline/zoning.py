@@ -73,6 +73,41 @@ def expand(code):
     return (NPS_CODES[m.group(1)] + (" " + m.group(2).strip() if m.group(2) else "")) if m and m.group(1) in NPS_CODES else code
 
 
+
+# the 31 zones of the National Planning Standards (2019, updated 2022), Standard 8 table 13, by their zone_class group
+STANDARD_ZONES = {
+    "residential": ["Large Lot Residential", "Low Density Residential", "General Residential", "Medium Density Residential",
+                    "High Density Residential", "Settlement"],
+    "rural": ["General Rural", "Rural Production", "Rural Lifestyle"],
+    "business": ["Neighbourhood Centre", "Local Centre", "Commercial", "Large Format Retail", "Mixed Use", "Town Centre",
+                 "Metropolitan Centre", "City Centre"],
+    "industrial": ["Light Industrial", "General Industrial", "Heavy Industrial"],
+    "open space": ["Natural Open Space", "Open Space", "Sport and Active Recreation"],
+    "special purpose": ["Airport", "Corrections", "Future Urban", "Hospital", "Māori Purpose", "Port", "Stadium",
+                        "Tertiary Education"]}
+_STD_WORDS = {frozenset(z.lower().replace("ā", "a").split()): z + " Zone" for zs in STANDARD_ZONES.values() for z in zs}
+STANDARD_CLASS = {z + " Zone": c for c, zs in STANDARD_ZONES.items() for z in zs}
+
+
+def _words(t):
+    t = re.sub(r"\bspeci(?:al|fic) purpose\b|\bzone\b|[^a-z ]", " ", t.lower().replace("ā", "a"))
+    return frozenset(t.split())
+
+
+def zone_standard(name):
+    """The Planning Standards zone a plan's zone name is, by name only: the Standards name or code in any word order,
+    with "Special/Specific Purpose" and "Zone" left aside, optionally followed by a sub-zone ("Māori Purpose - Rural",
+    "Hospital Zone (Wairau)"). None for a plan's own zone ("Residential Suburban", "Urban Residential 2"): the plan has
+    not moved to the Standards, and no equivalence is guessed (T-133)."""
+    t = tidy(expand(name or "")).strip()
+    if not t: return None
+    if (w := _STD_WORDS.get(_words(t))): return w
+    head = re.split(r"\s+-\s+|\s*\(", t, maxsplit=1)[0]
+    if head != t and (w := _STD_WORDS.get(_words(head))): return w
+    for part in re.split(r"\s+-\s+", t)[1:2]:   # "Special Purpose - Port Zone"
+        if (w := _STD_WORDS.get(_words(part))): return w
+    return None
+
 # broad classes for comparing councils, first match wins; the council's own zone name is always published as well
 # (reviewed 18 Nov: "Transport" had matched "sport", "Industrial Park" and "Road Reserve" open space, "Kororāreka Russell
 # Township" business; villages, Coastal Environment and nature zones were "other"; rural lifestyle was split)
@@ -163,7 +198,7 @@ MIN_SHARE = 50   # a zone must cover at least half the parcel: slivers of a neig
 
 
 def zone_columns(parcels, zones, meta, overlap, districts=None, min_share=MIN_SHARE):
-    """Per parcel: dict(zone, zone_share_pct, zone_class, zone_plan). The zone covering most of the parcel, counting
+    """Per parcel: dict(zone, zone_share_pct, zone_class, zone_standard, zone_plan). The zone covering most of the parcel, counting
     only the parcel's own council's zones (districts: its territorial_authority; a neighbour's layer can reach over the
     boundary) and each zone's pieces merged, so duplicate or overlapping polygons are not counted twice. Empty where no
     published zoning reaches the parcel or no zone covers half of it."""
@@ -184,10 +219,10 @@ def zone_columns(parcels, zones, meta, overlap, districts=None, min_share=MIN_SH
                 best, area = max(areas.items(), key=lambda kv: kv[1])
                 if 100.0 * area / g.area < min_share: best = None
         if best is None:
-            out.append(dict(zone=None, zone_share_pct=None, zone_class=None, zone_plan=None)); continue
+            out.append(dict(zone=None, zone_share_pct=None, zone_class=None, zone_standard=None, zone_plan=None)); continue
         d, z = best
         out.append(dict(zone=z, zone_share_pct=round(min(100.0, 100.0 * area / g.area), 1), zone_class=zone_class(z),
-                        zone_plan=meta.get(d, {}).get("plan")))
+                        zone_standard=zone_standard(z), zone_plan=meta.get(d, {}).get("plan")))
     return out
 
 

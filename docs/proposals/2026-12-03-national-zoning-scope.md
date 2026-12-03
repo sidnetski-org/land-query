@@ -59,6 +59,6 @@ should therefore list their zones there; the catalogue (read gently, robots.txt)
 
 1. Done 3 Dec: Tasman and Rotorua added to `pipeline/zoning.py` (Upper Hutt was already in): about +72,000 parcels, from the January build.
 2. Done 3 Dec: the other Co-Lab items are Matamata-Piako's and Hamilton's, with no licence stated (read from their ArcGIS item records).
-3. Write the `zone_standard` table for the 15 councils from the list above (Standards read 3 Dec).
+3. Done 3 Dec: `zone_standard` (`pipeline/zoning.py`) by name only, not a hand table: the Standards name or code in any word order, optionally with a sub-zone; a plan's own zones stay empty (no equivalence guessed). On the 3 Dec index: 257,956 of 542,268 zoned parcels. `zone_class` kept as it was (airports and ports stay infrastructure in every plan, where the Standards group them as special purpose).
 4. For the ePlan-only councils: check each viewer's terms for automated use and an open-data statement; contact is
    ruled out (project rule 2), so any that need permission go to the owner's T-35 list.

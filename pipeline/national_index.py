@@ -560,7 +560,7 @@ def index_tile(tile, cache, region=None, tas=None):
             used = sorted({d for _, d, _ in zs} & {r.get("territorial_authority") for r in rows} & set(zmeta))   # councils whose zones were used here
             if used: prov["zoning"] = {d: zmeta[d] for d in used}
         else:
-            for r in rows: r.update(zone=None, zone_share_pct=None, zone_class=None, zone_plan=None)
+            for r in rows: r.update(zone=None, zone_share_pct=None, zone_class=None, zone_standard=None, zone_plan=None)
         # flood and coastal hazard areas the parcel's council maps under an open licence (T-128); empty elsewhere
         hf = os.path.join(BULK, "hazards.parquet") if BULK else None
         if national and hf and os.path.exists(hf):
