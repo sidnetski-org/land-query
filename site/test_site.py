@@ -203,6 +203,21 @@ def test_bulk_rounding_and_search_keys_match_the_one_by_one_versions():
         for n in (2, 3, 12): assert B.search_key(t, n) == old_key(t, n), (t, n)
 
 
+def test_shared_name_columns_write_the_same_side_panel_values():
+    # 4 Dec: walking/area names kept as categories and distances as floats with NaN, not one Python
+    # object a row (+1.4 GB); clean_column must still write exactly what the old object columns gave
+    import json
+    import numpy as np, pandas as pd
+    dist = pd.Series([12.25, np.nan, 3000.0, 0.05], dtype="f4")
+    ids = [0, 1, 2, 3, 99]
+    for col in [pd.Series(["Ōtaki School", None, "Ōtaki School", "Te Horo"], dtype=d) for d in ("string", "str", object)] + [dist]:
+        old = col.astype(object).where(col.notna(), None).reindex(ids)
+        if col.dtype.kind == "f": new = col.reindex(ids)
+        else:
+            codes, uniq = col.factorize(); new = pd.Series(pd.Categorical.from_codes(codes, categories=pd.Index(list(uniq), dtype=object))).reindex(ids)
+        assert json.dumps(B.clean_column(old)) == json.dumps(B.clean_column(new))
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

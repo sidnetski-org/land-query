@@ -20,7 +20,7 @@ council (uint8 × n, padded to 4 bytes); then each later vertex as a step from t
 a longer step is split).
 """
 import gzip, json, math, os, shutil, struct, subprocess, sys, tempfile, time
-import duckdb, numpy as np
+import duckdb, numpy as np, pandas as pd
 from shapely import wkb
 from shapely.geometry import box, shape
 from shapely import clip_by_rect
@@ -244,7 +244,11 @@ def parcels():
             NAT = con.sql(f"SELECT parcel_id, {', '.join(sel)} FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}') ORDER BY parcel_id").df()   # ORDER BY: search files list these rows in this order (4 Dec: two builds differed in 2,938 search files, same rows)
             NAT = NAT.rename(columns=NATIONAL_AS).set_index("parcel_id")
             for c in AREA_COLS + WALK_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
-                if c in NAT.columns: NAT[c] = NAT[c].astype(object).where(NAT[c].notna(), None)
+                if c not in NAT.columns or NAT[c].dtype.kind == "f": continue   # floats keep NaN: clean_column writes None
+                if str(NAT[c].dtype) in ("str", "string") or NAT[c].dtype == object:   # few distinct names (2.5M rows): each name
+                    codes, uniq = NAT[c].factorize()   # a category: codes, not one str object a row (4 Dec: +1.4 GB); missing
+                    NAT[c] = pd.Categorical.from_codes(codes, categories=pd.Index(list(uniq), dtype=object)); continue   # reads as NaN -> None, whatever the string type
+                NAT[c] = NAT[c].astype(object).where(NAT[c].notna(), None)
     n_all, nmed = duckdb.sql(f"SELECT count(*), round(median(ground_mean_m), 1) FROM {src}").fetchall()[0]
     if NATIONAL:
         prov = json.load(open(os.path.join(NATIONAL, "provenance.json")))
