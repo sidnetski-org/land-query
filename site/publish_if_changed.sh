@@ -21,7 +21,7 @@ if ! flock -n "$HOME/.local/state/claude/landquery-publish.lock" true; then echo
 git fetch -q origin && git merge -q --ff-only origin/main
 fp="code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(stat -c %Y "$AREAS" 2>/dev/null); walk $(stat -c %Y "$WALK" 2>/dev/null); tsunami $(stat -c %Y "$TSUNAMI" 2>/dev/null)"
 if [ "${1:-}" != --force ] && [ "$fp" = "$(cat "$STATE" 2>/dev/null)" ]; then echo "nothing changed since the last publish"; exit 0; fi
-( cd pipeline && "$LQ/.venv/bin/python" test_areas.py >/dev/null ) || { echo "area tests failed: not publishing"; exit 1; }
+( cd pipeline && "$LQ/.venv/bin/python" test_areas.py >/dev/null && "$LQ/.venv/bin/python" test_tsunami.py >/dev/null ) || { echo "area or tsunami tests failed: not publishing"; exit 1; }
 "$LQ/site/publish_full.sh"
 # the areas file may have been rebuilt by publish_full.sh (a newer index): record what was actually published
 printf '%s\n' "code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(stat -c %Y "$AREAS" 2>/dev/null); walk $(stat -c %Y "$WALK" 2>/dev/null); tsunami $(stat -c %Y "$TSUNAMI" 2>/dev/null)" > "$STATE"

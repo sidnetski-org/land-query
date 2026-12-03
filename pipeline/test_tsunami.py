@@ -35,6 +35,17 @@ def test_a_zone_that_only_grazes_the_parcel_does_not_name_it():
     assert r == [("Orange", 51.0), ("Outside", 0.5)], r
 
 
+def test_side_by_side_bands_that_together_pass_name_the_largest():
+    bands = [(box(0, 0, 7, 100), "B2", "Red"), (box(7, 0, 13, 100), "B2", "Orange")]   # disjoint, as Wairarapa's are
+    meta = dict(META, B2=dict(districts=["B2 District"]))
+    r = T.parcel_zones([box(0, 0, 100, 10), box(0, 0, 100, 10)], ["B2 District", "B2 District"], bands, meta, overlap)
+    assert r[0] == ("Red", 13.0), r
+
+
+def test_a_covered_parcel_without_a_shape_stays_empty():
+    assert run([None], ["A District"]) == [(None, None)]
+
+
 def test_zone_names_are_read_from_the_first_word():
     assert [T.first_word(v) for v in ["Orange Herekawe Stream", "red", " YELLOW ", None]] == ["Orange", "Red", "Yellow", None]
 

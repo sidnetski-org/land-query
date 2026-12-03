@@ -43,6 +43,7 @@ def test_tsunami_zones_join_the_national_rows_and_draw_in_their_own_colours():
     assert rows == [(1, "Red", 40.0), (2, "Outside", 0.0), (3, None, None)], rows   # a district without open zones stays empty
     assert {"tsunami_zone", "tsunami_zone_pct"} <= set(B.MKEYS) and B.NOTES["tsunami_zone"] == ["tsunami_zone_note"]
     assert len(B.CAT_PAL["tsunami_zone"]) == len(B.CATS["tsunami_zone"]) <= 8   # the page's shader holds 8 colours
+    assert "tsunami" in B.CAT_NONE["tsunami_zone"] and "zoning" in B.CAT_NONE["zone_class"]   # the grey key says what is missing
     import sys; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pipeline")); import tsunami
     assert B.CATS["tsunami_zone"] == tsunami.ORDER + [tsunami.NONE]   # the map's classes are the pipeline's, in order
 

@@ -85,7 +85,7 @@ MEASURES = [
     ("flood_area_pct", "Share in the council's mapped flood hazard area (councils mapping it openly; not comparable between councils)", "%", "Hazards", "lin"),
     ("coastal_area_pct", "Share in the council's mapped coastal hazard area (councils mapping it openly; not comparable between councils)", "%", "Hazards", "lin"),
     # T-134: Civil Defence tsunami evacuation zones where the region publishes them openly (pipeline/tsunami.py)
-    ("tsunami_zone", "Tsunami evacuation zone (regions publishing zones openly; Red first to go, then Orange, Yellow; Christchurch has one Blue zone)", "", "Hazards", "cat"),
+    ("tsunami_zone", "Tsunami evacuation zone (regions publishing zones openly; Red first to go, then Orange, Yellow; Christchurch has one Blue zone; a zone counts over 10% of the parcel, so Outside can still touch one)", "", "Hazards", "cat"),
     ("tsunami_zone_pct", "Share in a tsunami evacuation zone (regions publishing zones openly)", "%", "Hazards", "lin"),
     ("nzdep_decile", "Deprivation index of the neighbourhood, NZDep2023 decile (1 least, 10 most deprived; describes the area's people as a whole, not the parcel's)", "", "Area", "lin"),
     # T-135: walking distance along OpenStreetMap paths and roads (never straight-line), cut at 10 km; ODbL, credited apart
@@ -100,7 +100,9 @@ MEASURES = [
 CATS = {"zone_class": ["residential", "rural", "business", "industrial", "open space", "special purpose", "infrastructure", "other"],
         "tsunami_zone": ["Red", "Orange", "Yellow", "Blue", "Outside"]}
 # colours of a category measure whose classes have colours of their own (the page's palette otherwise)
-CAT_PAL = {"tsunami_zone": ["#d7301f", "#f28e2b", "#f2d03b", "#3f78c4", "#7fae8a"]}
+CAT_PAL = {"tsunami_zone": ["#d7301f", "#f28e2b", "#f2d03b", "#3f78c4", "#9b97a8"]}   # Outside a neutral slate, never a "safe" green
+# the legend's key for parcels with no value, per category measure
+CAT_NONE = {"zone_class": "No zoning published openly", "tsunami_zone": "No tsunami zones published openly"}
 
 
 def num(key, v):
@@ -465,7 +467,7 @@ def colour_files(V):
             q = np.where(fin, np.nan_to_num(a), 0).astype("<u2")
             write_gz(os.path.join(OUT, "data", "v", key + ".bin.gz"), q[:int(np.flatnonzero(fin)[-1]) + 1].tobytes())
             out.append(dict(key=key, label=label, unit=unit, group=group, scale="cat", cats=CATS[key], lo=1, hi=len(CATS[key]), n=int(len(ok)),
-                            counts=[int((ok == i + 1).sum()) for i in range(len(CATS[key]))], **({"pal": CAT_PAL[key]} if key in CAT_PAL else {})))
+                            counts=[int((ok == i + 1).sum()) for i in range(len(CATS[key]))], none=CAT_NONE.get(key, "No value"), **({"pal": CAT_PAL[key]} if key in CAT_PAL else {})))
             continue
         if len(ok) == 0 or ok.min() == ok.max(): continue   # nothing to show
         lo, hi = FIXED.get(key, (float(np.percentile(ok, 2)), float(np.percentile(ok, 98))))

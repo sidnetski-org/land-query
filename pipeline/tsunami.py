@@ -88,7 +88,7 @@ def parcel_zones(parcels, districts, zones, meta, overlap):
     out = []
     for g, own in zip(parcels, districts):
         region = covered.get(own)
-        if region is None: out.append((None, None)); continue
+        if region is None or g is None or g.is_empty: out.append((None, None)); continue   # no open zones, or no shape to place
         by_zone = {}
         if tree is not None and g is not None and g.area > 0:
             for i in tree.query(g):
@@ -100,10 +100,14 @@ def parcel_zones(parcels, districts, zones, meta, overlap):
         # a zone counts only over at least MIN_SHARE of the parcel or MIN_AREA of it: an edge that only grazes the
         # parcel (zones are mapped coarsely and read at 1 m; 1,990 of 54,929 touching parcels were under 1% inside, 4 Dec)
         # does not name it; the share below still counts every piece
-        counted = [z for z, ps in by_zone.items() if union(ps) >= min(MIN_SHARE * g.area, MIN_AREA)]
-        worst = min(counted, key=ORDER.index) if counted else None
+        least = min(MIN_SHARE * g.area, MIN_AREA) if g is not None else 0.0
+        share = {z: union(ps) for z, ps in by_zone.items()}
+        counted = [z for z, s in share.items() if s >= least]
         pieces = [p for ps in by_zone.values() for p in ps]
         a = union(pieces) if pieces else 0.0
+        if not counted and pieces and a >= least:   # side-by-side bands: 7% Red and 6% Orange is in a zone, named by the largest
+            counted = [max(share, key=lambda z: (share[z], -ORDER.index(z)))]
+        worst = min(counted, key=ORDER.index) if counted else None
         out.append((worst or NONE, round(min(100.0, 100.0 * a / g.area), 1) if g is not None and g.area > 0 else None))
     return out
 
@@ -118,7 +122,8 @@ def build(index, out):
     q = duckdb.sql(f"SELECT parcel_id, territorial_authority, geometry_wkb FROM '{index}' WHERE territorial_authority IN ({', '.join(repr(d) for d in dists)}) ORDER BY parcel_id").df()
     geoms = shapely.from_wkb(np.array([bytes(b) for b in q["geometry_wkb"]], dtype=object))
     t0 = time.time(); res = parcel_zones(geoms, q["territorial_authority"].tolist(), zones, meta, overlap)
-    note = {d: m["note"] + "; " + m["licence"] for m in meta.values() if not m.get("failed") for d in m["districts"]}
+    note = {d: f'{m["note"]}, fetched {m["fetched"][:10]}; {m["licence"]}. A zone names the parcel when it covers 10% of it (or 1,000 m2); '
+               "Outside can still mean a small part lies in a zone (see the share)" for m in meta.values() if not m.get("failed") for d in m["districts"]}
     df = pd.DataFrame(dict(parcel_id=q["parcel_id"], tsunami_zone=[r[0] for r in res], tsunami_zone_pct=[r[1] for r in res],
                            tsunami_zone_note=[note[d] for d in q["territorial_authority"]]))
     df.to_parquet(os.path.join(out, "parcel_tsunami.parquet"), compression="zstd")
