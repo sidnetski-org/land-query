@@ -391,16 +391,28 @@ def write_search_shards(rows, max_bytes=400_000, start=3):
     return sorted(keys)
 
 
+class Positions:
+    """pid -> its place in a list of distinct ids, for many ids at once: the same numbers as a dict lookup, as numpy
+    (a dict over 2.5M ids, ~20 times, took ~15 s). Raises KeyError for an id not in the list, as the dict did."""
+    def __init__(self, ids):
+        a = np.asarray(ids, "i8"); self.sorter = np.argsort(a, kind="stable"); self.sorted = a[self.sorter]
+    def __call__(self, ids):
+        q = np.asarray(ids, "i8"); i = np.minimum(np.searchsorted(self.sorted, q), max(len(self.sorted) - 1, 0))
+        if len(q) and (len(self.sorted) == 0 or not np.array_equal(self.sorted[i], q)): raise KeyError("id not in the list")
+        return self.sorter[i]
+
+
 def colour_arrays(P, order, idx):
     """{measure: float32 array, one value per parcel in `order` (NaN for none)}."""
     out = {}
     det = [pid for pid in order if DETAIL_IDS is None or pid in DETAIL_IDS]
     last = (None, None)   # every measure's query lists the same parcels, mostly in the same order: positions found once
+    at = Positions(order)
     for key, *_ in MEASURES:
         a = np.full(len(order), np.nan, "f4")
         if key in NATVALS:   # the whole country in one go, then the detailed parcels (council values come first there)
             ids, v = NATVALS[key]
-            if last[0] is None or not np.array_equal(last[0], ids): last = (ids, np.fromiter((idx[i] for i in ids.tolist()), "i8", len(ids)))
+            if last[0] is None or not np.array_equal(last[0], ids): last = (ids, at(ids))
             a[last[1]] = v
         for pid in det:
             v = P[pid].get(key)
@@ -757,6 +769,8 @@ def main():
     else: seas = sea_parts(P, geoms, WATER_PCT, land)
     waters += seas; n_sea = len(seas)
     whash = [hb(g.wkb) for g in waters]
+    wrp = [(rp.x, rp.y) for rp in (g.representative_point() for g in waters)]   # once, not once a level
+    at = Positions(list(P))   # = pos, for many parcels at once
     pos = {pid: k for k, pid in enumerate(P)}
     REC = np.zeros(len(P), dtype=[("place", "<i8"), ("c", "<i8"), ("h", "S16"), ("a", "<f8"), ("x", "<f8"), ("y", "<f8")])
     for pid, k in pos.items():
@@ -769,7 +783,7 @@ def main():
     nanv = [-1.0]   # water: no parcel
     def write_level(name, side, tol, pids_in, with_water, cells=None, detail=False):
         os.makedirs(os.path.join(OUT, "data", f"L{name}"))
-        pieces, wet, blended, wetid = {}, {}, {}, {}
+        pieces, blended, wetid = {}, {}, {}
         for pid in pids_in:
             p = P[pid]; k = (int((p["rep_x"] - ORIGIN[0]) // side), int((p["rep_y"] - ORIGIN[1]) // side))
             pieces.setdefault(k, []).append(pid)
@@ -777,17 +791,16 @@ def main():
             for q in range(len(cells["area"])):
                 k = (int((cells["x"][q] - ORIGIN[0]) // side), int((cells["y"][q] - ORIGIN[1]) // side))
                 blended.setdefault(k, []).append(q); pieces.setdefault(k, [])
-        for wi, g in enumerate(waters if with_water else []):   # water, simplified for this level; anything smaller than about a pixel there is left out
+        for wi, g in enumerate(waters if with_water else []):   # water; anything smaller than about a pixel there is left out
             if g.area < 4 * tol * tol: continue
-            rp = g.representative_point(); k = (int((rp.x - ORIGIN[0]) // side), int((rp.y - ORIGIN[1]) // side))
-            sg = g.simplify(tol, preserve_topology=True)
-            if not sg.is_empty: wet.setdefault(k, []).append(sg); wetid.setdefault(k, []).append(wi); pieces.setdefault(k, [])
+            k = (int((wrp[wi][0] - ORIGIN[0]) // side), int((wrp[wi][1] - ORIGIN[1]) // side))
+            wetid.setdefault(k, []).append(wi); pieces.setdefault(k, [])
         index, total = {}, 0
         for (i, j), pids in sorted(pieces.items()):
             key = f"{i}_{j}"; fp = None
             if cache_dir:   # everything that sets this piece's bytes
                 h = hashlib.blake2b(draw_id + f"|{name}|{side}|{tol}|{key}|{len(pids)}".encode(), digest_size=20)
-                h.update(np.asarray(pids, "<i8").tobytes()); h.update(REC[np.fromiter((pos[pid] for pid in pids), "i8", len(pids))].tobytes())
+                h.update(np.asarray(pids, "<i8").tobytes()); h.update(REC[at(pids)].tobytes())
                 qs = np.asarray(blended.get((i, j), []), "i8")
                 if len(qs): h.update(np.stack([cells[f][qs].astype("<f8") for f in ("x", "y", "area", "c", "place")]).tobytes())
                 h.update(b"".join(whash[w] for w in wetid.get((i, j), [])))
@@ -808,7 +821,9 @@ def main():
                     g = square(cells["x"][q], cells["y"][q], cells["area"][q])
                     b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
                     items.append((-2, int(cells["c"][q]), [float(cells["place"][q])], g))
-                for g in wet.get((i, j), []):
+                for wi in wetid.get((i, j), []):   # simplified for this level only when the piece is drawn (4 Dec: all water
+                    g = waters[wi].simplify(tol, preserve_topology=True)   # every level took ~25 s with every piece cached)
+                    if g.is_empty: raise RuntimeError(f"water {wi} simplified to nothing at {tol} m")   # never seen (327,280 checked 4 Dec); was left out
                     b = g.bounds; bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])]
                     items.append((-1, WATER, nanv, g))
                 blob = encode(items)

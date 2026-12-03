@@ -218,6 +218,14 @@ def test_shared_name_columns_write_the_same_side_panel_values():
         assert json.dumps(B.clean_column(old)) == json.dumps(B.clean_column(new))
 
 
+def test_positions_are_the_dict_lookup_for_many_ids_at_once():
+    import random
+    ids = random.Random(1).sample(range(10**9), 20000); at = B.Positions(ids); d = {p: i for i, p in enumerate(ids)}
+    q = random.Random(2).choices(ids, k=5000); assert at(q).tolist() == [d[x] for x in q] and at([]).tolist() == []
+    try: at([ids[0], -5]); assert False, "an unknown id must fail as the dict did"
+    except KeyError: pass
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)
