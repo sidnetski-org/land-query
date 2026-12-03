@@ -55,3 +55,20 @@ publish only in ePlan viewers), a condition-search front end, export, payment.
 2. Lead (code, no web): condition search over the national index + CSV export with sources, dates and notices, on
    what we have; tests.
 3. If go: owner questions (payment route; first outreach) as one-word asks.
+
+## Step 1 result (same day; docs/research/first-customer-2026-12-04/research.md)
+
+- Paying market exists: Cotality Property Guru NZ$190-380/mo (12-month minimum), Relab NZ$57-479/user/mo (feasibility
+  region-limited), SiteLenz NZ$25/report (Auckland only), Plot Potential, Planr (free zone lookup in 6 cities).
+  No customer counts published.
+- Licences: no big council verified as openly licensed for zoning. Wellington City "No License Provided", Hutt "check
+  with source", Tauranga needs a data licence agreement, Auckland unverified (CC BY 3.0 on older releases).
+  Christchurch and Upper Hutt are the best leads, unverified.
+- Government is moving: the Planning Act (recorded as passed 30 Sep 2026, single source) moves ~1,175 local zones to a
+  national standard set (second tranche mid-2027), and Budget 2026 funds a national data foundation and e-Plan viewer.
+  A free national zoning viewer from government within ~1-2 years would undercut a paid national zoning search.
+- No NZ developer/architect asks for a national tool found (vendor marketing only).
+
+Verdict (Sid, Opus): NO-GO for a paid national zoning site-finder now: the big cities are not ours to use, incumbents
+already sell to the professionals, and government is building the national layer. Keep zoning work to open councils
+only. The paying path for land-query is not proven; owner to decide whether it stays #1.
