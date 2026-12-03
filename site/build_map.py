@@ -194,6 +194,8 @@ def parcels():
             sel = [c for c in ["appellation", "parcel_intent", "address", "territorial_authority"] + [c for c in keep if NATIONAL_AS.get(c, c) in MKEYS or c in NOTE_FIELDS] if c in cols]
             NAT = con.sql(f"SELECT parcel_id, {', '.join(sel)} FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}')").df()
             NAT = NAT.rename(columns=NATIONAL_AS).set_index("parcel_id")
+            for c in AREA_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
+                if c in NAT.columns: NAT[c] = NAT[c].astype(object).where(NAT[c].notna(), None)
     n_all, nmed = duckdb.sql(f"SELECT count(*), round(median(ground_mean_m), 1) FROM {src}").fetchall()[0]
     if NATIONAL:
         prov = json.load(open(os.path.join(NATIONAL, "provenance.json")))
