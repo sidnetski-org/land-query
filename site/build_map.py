@@ -161,7 +161,8 @@ def clean_column(col):
     k = rint(v * 10) is the double round(v, 1) gives wherever v * 10 is not within 1e-6 of a half (there round() itself
     decides, as before); round(v) for |v| >= 1e5 is rint(v) as an int (both round half to even)."""
     a = col.to_numpy()
-    if a.dtype.kind != "f" or len(a) == 0: return [clean(v) for v in col.tolist()]
+    if a.dtype.kind != "f" or len(a) == 0:   # text (and the odd missing value): clean() only for what is not text
+        return [v if type(v) is str else clean(v) for v in col.tolist()]
     a = a.astype("f8"); fin = np.isfinite(a); big = fin & (np.abs(a) >= 1e5)
     if big.any() and np.abs(a[big]).max() >= 2.0 ** 62: return [clean(v) for v in col.tolist()]
     with np.errstate(invalid="ignore", over="ignore"):
@@ -795,7 +796,7 @@ def main():
                     os.replace(tmp, cf); used[fp] = [index[key], len(blob)]
             if detail and pids:   # the side panel's values, in the same squares as full detail
                 full = [pid for pid in pids if DETAIL_IDS is None or pid in DETAIL_IDS]
-                det = {str(pid): [clean(P[pid].get(f)) for f in DETAIL] for pid in full}
+                det = {str(pid): [v if v is None or type(v) is str else clean(v) for v in map(P[pid].get, DETAIL)] for pid in full}
                 rest = [pid for pid in pids if str(pid) not in det and NAT is not None]   # det is keyed by text
                 if rest:
                     sub = NAT.reindex(rest)   # column by column (clean_column), then one row per parcel
