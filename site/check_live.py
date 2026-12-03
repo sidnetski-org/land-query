@@ -9,7 +9,8 @@ SITE_DIR is the build just published (OUT/site). Checks, against what is live:
      area values (NZDep decile, SA2, town) equal the area ladder's parquet (LQ_AREAS), the pilot area included
      (regression: 2026-12-03 Porirua parcels lost their SA2 and town).
 Prints each failure and exits 1 on any; publish_full.sh then puts the previous page back.
-Fetches use curl (the data worker refuses Python's default client)."""
+Fetches use curl (the data worker refuses Python's default client), retrying any error: about 4% of TLS handshakes
+to Cloudflare drop on this network (curl exit 35), which made the first live check fail a good build (3 Dec)."""
 import json, os, random, subprocess, sys
 
 FIXED = [3794867, 7206997, 3705645]   # Porirua pilot (Pukerua Bay), Ashburton rural, Marlborough run
@@ -17,7 +18,7 @@ N_RANDOM = 5
 
 
 def get(url):
-    r = subprocess.run(["curl", "-sf", "--max-time", "60", "--retry", "3", url], capture_output=True)
+    r = subprocess.run(["curl", "-sf", "--max-time", "60", "--retry", "5", "--retry-all-errors", "--retry-delay", "2", url], capture_output=True)
     if r.returncode: raise RuntimeError(f"{url}: curl exit {r.returncode}")
     return r.stdout
 

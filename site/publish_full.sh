@@ -41,6 +41,9 @@ fi
 build=$(cat "$OUT/site/BUILD.txt")
 grep -q "builds/$build/" "$OUT/site/index.html" || { echo "the page does not point at builds/$build/"; exit 1; }
 
+# the owner's STOP (stop-bg.sh) kills the build at once; from here on it leaves this job running, because stopping
+# between the data deploy and the page switch would leave the live page pointing at deleted data
+source "$HOME/.local/bin/stop-safe.sh"; stop_safe_register "map publish (data and page switch)"
 "$LQ/service/data-worker/deploy.sh" "$OUT/site"
 for i in $(seq 1 30); do
   code=$(curl -s -o /dev/null -w '%{http_code}' "$DATA_URL/builds/$build/meta.json"); [ "$code" = 200 ] && break; sleep 10
@@ -54,6 +57,7 @@ git "${gh_auth[@]}" pull -q --ff-only origin gh-pages
 git rm -rq --ignore-unmatch data
 cp "$OUT/site/index.html" "$OUT/site/map.js" "$OUT/site/earcut.min.js" "$OUT/site/BUILD.txt" .
 [ -f CNAME ] && [ -f .nojekyll ] || { echo "CNAME or .nojekyll missing in the Pages checkout"; exit 1; }
+before_page=$(git rev-parse HEAD)
 git add -A
 git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Map: whole country in full, build $build (data on Cloudflare)" || echo "page unchanged"
 git "${gh_auth[@]}" push -q origin gh-pages
@@ -68,7 +72,7 @@ done
 # which deploy.sh keeps) goes back
 if ! ( source "$LQ/.venv/bin/activate"; [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"; export LQ_DATA_URL="$DATA_URL"
        python3 "$LQ/site/check_live.py" "$OUT/site" "$SITE_URL" ); then
-  if [ -n "$was_live" ] && [ "$(cat "$PREV/site/BUILD.txt" 2>/dev/null)" = "$was_live" ] && git log -1 --format=%s | grep -q "build $build"; then
+  if [ -n "$was_live" ] && [ "$(cat "$PREV/site/BUILD.txt" 2>/dev/null)" = "$was_live" ] && [ "$(git rev-parse HEAD)" != "$before_page" ]; then   # revert only a page commit this run made
     "$LQ/service/data-worker/deploy.sh" "$PREV/site" \
       && git -c user.name=Claude -c user.email=noreply@anthropic.com revert --no-edit HEAD >/dev/null && git "${gh_auth[@]}" push -q origin gh-pages \
       && echo "live check failed: build $was_live (data and page) put back" || echo "live check failed AND the rollback failed: fix by hand"
