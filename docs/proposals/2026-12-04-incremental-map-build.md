@@ -75,3 +75,10 @@ the drawing code's own text, GEOS and numpy versions); sea parts cached per parc
 pieces drawn, 147 sea parts). On in publish_full.sh (state in ~/work/projects/land-query-state; delete it for a full
 build). The first publish with it numbers places afresh with spare room: a new data id once. Left (step 3): ~300 s
 that runs over every parcel each build (search shards 114, clean() 110, colour arrays 62, water simplified at every level).
+
+## Step 3, first part (4 Dec, branch fast-step3)
+Side-panel values rounded a column at a time (clean_column: numpy where the answer is certain, Python's round() near
+halves), search keys with an ASCII fast path and sizes counted once in the shard split, measure positions found once
+for all measures. Same national data id as live (c9655e8ef88a53c9) cold and warm; warm build under the profiler 543 ->
+360 s (clean 109 -> 26 + 39, search shards 112 -> 53, colour arrays 61 -> 39). Left: the council/pilot side-panel rows
+(still one clean() a value), clean_column's text columns, json, write_level's own loops, water simplify per level.

@@ -163,6 +163,27 @@ def test_places_stay_put_gone_places_are_reused_and_a_full_section_renumbers():
         assert B.stable_places(back, [("det", [10, 25, 30, 35], 0.5), ("cell", [7, 8, 9], 0.5), ("rest", [40], 0.5)])[0]["det"].tolist() == [0, 1, 2, 3]
 
 
+def test_bulk_rounding_and_search_keys_match_the_one_by_one_versions():
+    # clean_column (side panel values, a column at a time) and search_key's ASCII path must give exactly what the
+    # one-value versions gave: same JSON text, same types (int above 1e5, None for NaN), halves left to round()
+    import json, random, unicodedata
+    import numpy as np, pandas as pd
+    rng = np.random.default_rng(1)
+    vals = np.concatenate([rng.normal(0, 1e3, 50000), rng.uniform(-1e6, 1e6, 50000), np.round(rng.uniform(-1e5, 1e5, 50000), 2),
+                           np.arange(-2000, 2000) / 20, np.arange(-2000, 2000) / 100 + 0.05,
+                           [0.0, -0.0, np.nan, np.inf, -np.inf, 1e5, -1e5, 99999.95, 1e5 - 1e-9, 2.5e5 + .5, 0.05, 0.15, 0.25, 1.45, 2.675]])
+    for dt in ("f8", "f4"):
+        col = pd.Series(vals.astype(dt)); want = [B.clean(v) for v in col.tolist()]; got = B.clean_column(col)
+        assert json.dumps(want) == json.dumps(got) and [type(v) for v in want] == [type(v) for v in got], dt
+    col = pd.Series(["a", None, np.nan, "b"], dtype=object); assert B.clean_column(col) == ["a", None, None, "b"]
+    def old_key(text, n):
+        t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+        return "".join(ch for ch in t if ch.isalnum())[:n]
+    rnd = random.Random(2); al = "abcXYZ019 -/&'.,ĀāēīōūŌ²½Ⅻﬁß\u0301İ"
+    for t in [None, "", "Section 12 Block II", "Ōtaki Gorge Rd", "²½Ⅻﬁ", "İstanbul"] + ["".join(rnd.choice(al) for _ in range(rnd.randint(0, 30))) for _ in range(20000)]:
+        for n in (2, 3, 12): assert B.search_key(t, n) == old_key(t, n), (t, n)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

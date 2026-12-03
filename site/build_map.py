@@ -156,6 +156,23 @@ def clean(v):
     return v
 
 
+def clean_column(col):
+    """[clean(v) for v in col.tolist()] for a pandas column, the same values, in bulk for float columns: k / 10 for
+    k = rint(v * 10) is the double round(v, 1) gives wherever v * 10 is not within 1e-6 of a half (there round() itself
+    decides, as before); round(v) for |v| >= 1e5 is rint(v) as an int (both round half to even)."""
+    a = col.to_numpy()
+    if a.dtype.kind != "f" or len(a) == 0: return [clean(v) for v in col.tolist()]
+    a = a.astype("f8"); fin = np.isfinite(a); big = fin & (np.abs(a) >= 1e5)
+    if big.any() and np.abs(a[big]).max() >= 2.0 ** 62: return [clean(v) for v in col.tolist()]
+    with np.errstate(invalid="ignore", over="ignore"):
+        t = a * 10; near = fin & ~big & (np.abs(t - np.floor(t) - 0.5) < 1e-6)
+        out = (np.rint(t) / 10).tolist()
+    for i in np.flatnonzero(near).tolist(): out[i] = round(float(a[i]), 1)
+    for i, v in zip(np.flatnonzero(big).tolist(), np.rint(a[big]).astype("i8").tolist()): out[i] = v
+    for i in np.flatnonzero(~fin).tolist(): out[i] = None
+    return out
+
+
 def dump_json(obj, path, **kw):
     """json.dump to a file runs Python's own encoder piece by piece; json.dumps uses the C one: the same text, far faster."""
     with open(path, "w") as f: f.write(json.dumps(obj, **kw))
@@ -301,9 +318,13 @@ def level_shapes(gs, ps, tol):
 
 def search_key(text, n):
     """The first n letters and digits of a legal description or address, lower case and without macrons."""
-    import unicodedata
-    t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
-    return "".join(ch for ch in t if ch.isalnum())[:n]
+    t = text or ""
+    if not t.isascii(): t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode()
+    return _NOT_ALNUM.sub("", t.lower())[:n]   # ASCII by now: isalnum() is exactly [a-z0-9] after lower()
+
+
+import re as _re, unicodedata
+_NOT_ALNUM = _re.compile(r"[^a-z0-9]")
 
 
 KEY_MAX = 12   # "Section 12 Block II" files under "section12blo" when the "section" group is large
@@ -331,14 +352,14 @@ def write_search_shards(rows, max_bytes=400_000, start=3):
     for pid, x, y, c, app, adr in rows:
         app, adr = (v if isinstance(v, str) else None for v in (app, adr))
         t = (app or "") + ("|" + adr if adr else "")
-        for k in {search_key(app, KEY_MAX), search_key(adr, KEY_MAX)} - {""}: entries.append((k, [pid, round(x), round(y), c, t]))
+        for k in {search_key(app, KEY_MAX), search_key(adr, KEY_MAX)} - {""}: entries.append((k, [pid, round(x), round(y), c, t], len(t) + 30))
     def split(items, n):
         groups = defaultdict(list)
-        for k, e in items: groups[k[:n]].append((k, e))
+        for it in items: groups[it[0][:n]].append(it)
         for key, g in groups.items():
-            if n < KEY_MAX and sum(len(e[4]) + 30 for _, e in g) > max_bytes and any(len(k) > n for k, _ in g):
+            if n < KEY_MAX and sum(it[2] for it in g) > max_bytes and any(len(it[0]) > n for it in g):
                 yield from split(g, n + 1)
-            else: yield key, [e for _, e in g]
+            else: yield key, [it[1] for it in g]
     keys = []
     for key, es in split(entries, start):
         dump_json(es, os.path.join(d, key + ".json"), separators=(",", ":"), ensure_ascii=False); keys.append(key)
@@ -350,10 +371,13 @@ def colour_arrays(P, order, idx):
     """{measure: float32 array, one value per parcel in `order` (NaN for none)}."""
     out = {}
     det = [pid for pid in order if DETAIL_IDS is None or pid in DETAIL_IDS]
+    last = (None, None)   # every measure's query lists the same parcels, mostly in the same order: positions found once
     for key, *_ in MEASURES:
         a = np.full(len(order), np.nan, "f4")
         if key in NATVALS:   # the whole country in one go, then the detailed parcels (council values come first there)
-            ids, v = NATVALS[key]; a[np.fromiter((idx[i] for i in ids.tolist()), "i8", len(ids))] = v
+            ids, v = NATVALS[key]
+            if last[0] is None or not np.array_equal(last[0], ids): last = (ids, np.fromiter((idx[i] for i in ids.tolist()), "i8", len(ids)))
+            a[last[1]] = v
         for pid in det:
             v = P[pid].get(key)
             if v is not None:
@@ -774,10 +798,9 @@ def main():
                 det = {str(pid): [clean(P[pid].get(f)) for f in DETAIL] for pid in full}
                 rest = [pid for pid in pids if str(pid) not in det and NAT is not None]   # det is keyed by text
                 if rest:
-                    sub = NAT.reindex(rest); cols_ = [f if f in sub.columns else None for f in DETAIL]
-                    vals = {f: sub[f].tolist() for f in DETAIL if f in sub.columns}
-                    for k, pid in enumerate(rest):
-                        det[str(pid)] = [clean("n" if f == "c" else (vals[f][k] if f in vals else None)) for f in DETAIL]
+                    sub = NAT.reindex(rest)   # column by column (clean_column), then one row per parcel
+                    cols_ = [["n"] * len(rest) if f == "c" else clean_column(sub[f]) if f in sub.columns else [None] * len(rest) for f in DETAIL]
+                    det.update(zip(map(str, rest), map(list, zip(*cols_))))
                 blob = json.dumps(det, separators=(",", ":"), ensure_ascii=False).encode()
                 parts = -(-len(blob) // DETAIL_MAX)
                 if parts <= 1: open(os.path.join(OUT, "data", "detail", key + ".json"), "wb").write(blob)
