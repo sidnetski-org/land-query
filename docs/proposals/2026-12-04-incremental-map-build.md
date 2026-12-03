@@ -52,6 +52,12 @@ After that a typical week should redraw and upload a few percent of pieces.
   Python loops on arrays (search_key, colour_arrays' generators, square) and search shards cached by their rows; each
   of those is checked the same way (identical data id). Worth doing in that order: snapshots (largest, simplest, also
   makes builds repeatable), then stable places + piece cache, then the loops.
+- Step 1 DONE 4 Dec (d683fea): snapshots in ~/work/projects/land-query-layers; national build 932 -> 724 s; two builds
+  byte-identical (after fixing the national search rows' order, which differed run to run).
+- Inside drawing (598 s): level_shapes 158, clean() for the detail files 110 (one Python call per value: ~150 M),
+  write_level's own loops 90, square 40, bounds 38, encode 34, gzip 29, json 15. clean() on arrays must match Python's
+  round() exactly (numpy's rint(x*10)/10 can pick another digit near a half: keep round() for those); or cache detail
+  files per square by a hash of their rows.
 
 ## Not in scope
 Splitting the value files per area, a different piece format, or any page change.
