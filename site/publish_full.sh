@@ -46,10 +46,10 @@ grep -q "builds/$build/" "$OUT/site/index.html" || { echo "the page does not poi
 source "$HOME/.local/bin/stop-safe.sh"; stop_safe_register "map publish (data and page switch)"
 "$LQ/service/data-worker/deploy.sh" "$OUT/site"
 for i in $(seq 1 30); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' "$DATA_URL/builds/$build/meta.json"); [ "$code" = 200 ] && break; sleep 10
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$DATA_URL/builds/$build/meta.json" || true); [ "$code" = 200 ] && break; sleep 10   # || true: a dropped TLS handshake (curl 35) just tries again (3 Dec)
 done
 [ "$code" = 200 ] || { echo "the data is not answering at $DATA_URL/builds/$build/ (HTTP $code): page not changed"; exit 1; }
-acao=$(curl -s -D - -o /dev/null -H "Origin: $SITE_URL" "$DATA_URL/builds/$build/meta.json" | tr -d '\r' | sed -n 's/^access-control-allow-origin: //Ip')
+acao=$(curl -s --retry 5 --retry-all-errors --retry-delay 2 -D - -o /dev/null -H "Origin: $SITE_URL" "$DATA_URL/builds/$build/meta.json" | tr -d '\r' | sed -n 's/^access-control-allow-origin: //Ip')
 [ -n "$acao" ] || { echo "the data answers without CORS: the page could not read it; page not changed"; exit 1; }
 
 cd "$PAGES"
