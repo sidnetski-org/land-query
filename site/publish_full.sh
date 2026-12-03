@@ -53,8 +53,18 @@ git add -A
 git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Map: whole country in full, build $build (data on Cloudflare)" || echo "page unchanged"
 git "${gh_auth[@]}" push -q origin gh-pages
 
+live=
 for i in $(seq 1 60); do
-  curl -s "$SITE_URL/?nocache=$RANDOM" | grep -q "$build" && { echo "live: $SITE_URL shows build $build"; exit 0; }
+  curl -s "$SITE_URL/?nocache=$RANDOM" | grep -q "$build" && { echo "live: $SITE_URL shows build $build"; live=1; break; }
   sleep 10
 done
-echo "pushed, but $SITE_URL does not show build $build after 10 minutes"; exit 1
+[ -n "$live" ] || { echo "pushed, but $SITE_URL does not show build $build after 10 minutes"; exit 1; }
+# end-to-end check of what is live (owner 2026-12-03); on failure the previous page (and so the previous build's data,
+# which deploy.sh keeps) goes back
+if ! ( source "$LQ/.venv/bin/activate"; [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"; export LQ_DATA_URL="$DATA_URL"
+       python3 "$LQ/site/check_live.py" "$OUT/site" "$SITE_URL" ); then
+  if git log -1 --format=%s | grep -q "build $build"; then
+    git -c user.name=Claude -c user.email=noreply@anthropic.com revert --no-edit HEAD >/dev/null && git "${gh_auth[@]}" push -q origin gh-pages && echo "live check failed: previous page put back"
+  else echo "live check failed; the page commit is not this build's, nothing reverted"; fi
+  exit 1
+fi

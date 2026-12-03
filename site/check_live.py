@@ -1,0 +1,79 @@
+"""After-deploy check of the live map (owner 2026-12-03: end-to-end tests after every deploy).
+
+    check_live.py SITE_DIR [SITE_URL]
+
+SITE_DIR is the build just published (OUT/site). Checks, against what is live:
+  1. the page names this build and points at its data;
+  2. meta.json and search.json answer and match the build's own copies;
+  3. sample parcels' detail rows (fixed ones plus a seeded random few) are byte-identical to the build's, and their
+     area values (NZDep decile, SA2, town) equal the area ladder's parquet (LQ_AREAS), the pilot area included
+     (regression: 2026-12-03 Porirua parcels lost their SA2 and town).
+Prints each failure and exits 1 on any; publish_full.sh then puts the previous page back.
+Fetches use curl (the data worker refuses Python's default client)."""
+import json, os, random, subprocess, sys
+
+FIXED = [3794867, 7206997, 3705645]   # Porirua pilot (Pukerua Bay), Ashburton rural, Marlborough run
+N_RANDOM = 5
+
+
+def get(url):
+    r = subprocess.run(["curl", "-sf", "--max-time", "60", "--retry", "3", url], capture_output=True)
+    if r.returncode: raise RuntimeError(f"{url}: curl exit {r.returncode}")
+    return r.stdout
+
+
+def main(site, site_url="https://landquery.sidnetski.com"):
+    fails = []
+    build = open(os.path.join(site, "BUILD.txt")).read().strip()
+    page = get(f"{site_url}/?nocache={random.randrange(10**9)}").decode()
+    if build not in page: fails.append(f"live page does not name build {build}")
+    data = f"{(os.environ.get('LQ_DATA_URL') or 'https://landquery-data.seal-relay.workers.dev').rstrip('/')}/builds/{build}/"
+    if data not in page: fails.append(f"live page does not point at {data}")
+    v = f"?v={build}"
+    meta = json.load(open(os.path.join(site, "data", "meta.json")))
+    # search: one file, or split by key (whole-country build): the first, last and a seeded random key
+    keys = meta.get("search_keys") or []
+    names = ["meta.json"] + ([f"search/{k}.json" for k in dict.fromkeys([keys[0], keys[-1], random.Random(build).choice(keys)])] if keys else ["search.json"])
+    for name in names:
+        try:
+            live = get(data + name + v); json.loads(live)
+            if live != open(os.path.join(site, "data", name), "rb").read(): fails.append(f"{name}: live copy differs from the build's")
+        except Exception as e: fails.append(f"{name}: {e}")
+    cols = meta["detail_fields"]
+
+    # where each parcel's detail row lives in this build
+    ddir = os.path.join(site, "data", "detail"); where = {}
+    for f in os.listdir(ddir):
+        for pid in json.load(open(os.path.join(ddir, f))): where[int(pid)] = f
+    rnd = random.Random(build); sample = [p for p in FIXED if p in where] + rnd.sample(sorted(where), N_RANDOM)
+    missing = [p for p in FIXED if p not in where]
+    if missing: fails.append(f"fixed sample parcels not in the build: {missing}")
+
+    areas = os.environ.get("LQ_AREAS")
+    ref = {}
+    if areas and os.path.exists(areas):
+        import duckdb
+        ids = ",".join(str(p) for p in sample)
+        for pid, *vals in duckdb.sql(f"SELECT parcel_id, nzdep_decile, sa2_name, urban_rural_name FROM '{areas}' WHERE parcel_id IN ({ids})").fetchall():
+            ref[pid] = vals
+    acols = [c for c in ("nzdep_decile", "sa2_name", "urban_rural_name") if c in cols]
+    fetched = {}
+    for pid in sample:
+        f = where[pid]
+        if f not in fetched:
+            try: fetched[f] = get(data + "detail/" + f + v)
+            except Exception as e: fails.append(f"detail/{f}: {e}"); continue
+            if fetched[f] != open(os.path.join(ddir, f), "rb").read(): fails.append(f"detail/{f}: live copy differs from the build's")
+        row = json.loads(fetched[f]).get(str(pid))
+        if row is None: fails.append(f"parcel {pid}: not in live detail/{f}"); continue
+        if pid in ref and len(acols) == 3:
+            got = [row[cols.index(c)] for c in acols]
+            if got != ref[pid]: fails.append(f"parcel {pid}: area values {got}, source says {ref[pid]}")
+    for m in fails: print("FAIL", m)
+    print(f"live check of build {build}: {len(sample)} parcels, {len(fetched)} detail files, "
+          f"{'all ok' if not fails else str(len(fails)) + ' failure(s)'}")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:]))
