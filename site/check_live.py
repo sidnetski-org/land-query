@@ -6,8 +6,9 @@ SITE_DIR is the build just published (OUT/site). Checks, against what is live:
   1. the page names this build and points at its data;
   2. meta.json and search.json answer and match the build's own copies;
   3. sample parcels' detail rows (fixed ones plus a seeded random few) are byte-identical to the build's, and their
-     area values (NZDep decile, SA2, town) equal the area ladder's parquet (LQ_AREAS), the pilot area included
-     (regression: 2026-12-03 Porirua parcels lost their SA2 and town).
+     area values (NZDep decile, SA2, town) equal the area ladder's parquet (LQ_AREAS), the pilot area included;
+     (regression: 2026-12-03 Porirua parcels lost their SA2 and town); walking distances equal
+     pipeline/walking.py's parquet (LQ_WALK).
 Prints each failure and exits 1 on any; publish_full.sh then puts the previous page back.
 Fetches use curl (the data worker refuses Python's default client), retrying any error: about 4% of TLS handshakes
 to Cloudflare drop on this network (curl exit 35), which made the first live check fail a good build (3 Dec)."""
@@ -58,6 +59,13 @@ def main(site, site_url="https://landquery.sidnetski.com"):
         for pid, *vals in duckdb.sql(f"SELECT parcel_id, nzdep_decile, sa2_name, urban_rural_name FROM '{areas}' WHERE parcel_id IN ({ids})").fetchall():
             ref[pid] = vals
     acols = [c for c in ("nzdep_decile", "sa2_name", "urban_rural_name") if c in cols]
+    walk = os.environ.get("LQ_WALK"); wref = {}   # T-135: walking distances (metres) equal pipeline/walking.py's parquet
+    wcols = [c for c in cols if c.startswith("walk_") and c.endswith("_m")]
+    if walk and os.path.exists(walk) and wcols:
+        import duckdb
+        ids = ",".join(str(p) for p in sample)
+        for pid, *vals in duckdb.sql(f"SELECT parcel_id, {', '.join(wcols)} FROM '{walk}' WHERE parcel_id IN ({ids})").fetchall():
+            wref[pid] = vals
     fetched = {}
     for pid in sample:
         f = where[pid]
@@ -70,6 +78,10 @@ def main(site, site_url="https://landquery.sidnetski.com"):
         if pid in ref and len(acols) == 3:
             got = [row[cols.index(c)] for c in acols]
             if got != ref[pid]: fails.append(f"parcel {pid}: area values {got}, source says {ref[pid]}")
+        if pid in wref:
+            got = [row[cols.index(c)] for c in wcols]
+            if any((g is None) != (w is None) or (g is not None and abs(g - w) > 0.5) for g, w in zip(got, wref[pid])):
+                fails.append(f"parcel {pid}: walking distances {got}, source says {wref[pid]}")
     for m in fails: print("FAIL", m)
     print(f"live check of build {build}: {len(sample)} parcels, {len(fetched)} detail files, "
           f"{'all ok' if not fails else str(len(fails)) + ' failure(s)'}")

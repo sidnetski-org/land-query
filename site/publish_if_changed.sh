@@ -4,12 +4,13 @@
 #   site/publish_if_changed.sh [--force]
 # Run nightly by landquery-publish.timer (after national_publish.sh has brought in any new national index), and by
 # hand straight after a change. What counts as a change: the main branch's commit, the national index's run, the area
-# ladder's file. The same gates as before: the site tests (publish_full.sh), the index comparison (national_publish.sh),
+# ladder's file, the walking distances' file. The same gates as before: the site tests (publish_full.sh), the index comparison (national_publish.sh),
 # the area tests here, and the live page naming the new build. A failed gate leaves the live map as it was.
 set -euo pipefail
 LQ=${LQ:-$HOME/work/projects/land-query}
 NAT=${LQ_NATIONAL:-$HOME/work/projects/land-query-national}
 AREAS=${LQ_AREAS:-$HOME/work/projects/land-query-areas/out/parcel_areas.parquet}
+WALK=${LQ_WALK:-$HOME/work/projects/land-query-walk/out/parcel_walk.parquet}
 STATE=$HOME/.local/state/claude/landquery-published   # the fingerprint of the last successful publish
 cd "$LQ"
 if ! flock -n "$HOME/.local/state/claude/landquery-publish.lock" true; then echo "a map publish is running: not starting another"; exit 0; fi
@@ -17,10 +18,10 @@ if ! flock -n "$HOME/.local/state/claude/landquery-publish.lock" true; then echo
 [ "$(git branch --show-current)" = main ] || { echo "the clone is on $(git branch --show-current), not main: not publishing"; exit 1; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes in the clone: not publishing"; exit 1; }
 git fetch -q origin && git merge -q --ff-only origin/main
-fp="code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(stat -c %Y "$AREAS" 2>/dev/null)"
+fp="code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(stat -c %Y "$AREAS" 2>/dev/null); walk $(stat -c %Y "$WALK" 2>/dev/null)"
 if [ "${1:-}" != --force ] && [ "$fp" = "$(cat "$STATE" 2>/dev/null)" ]; then echo "nothing changed since the last publish"; exit 0; fi
 ( cd pipeline && "$LQ/.venv/bin/python" test_areas.py >/dev/null ) || { echo "area tests failed: not publishing"; exit 1; }
 "$LQ/site/publish_full.sh"
 # the areas file may have been rebuilt by publish_full.sh (a newer index): record what was actually published
-printf '%s\n' "code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(stat -c %Y "$AREAS" 2>/dev/null)" > "$STATE"
+printf '%s\n' "code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(stat -c %Y "$AREAS" 2>/dev/null); walk $(stat -c %Y "$WALK" 2>/dev/null)" > "$STATE"
 echo "published: $(cat "$STATE")"

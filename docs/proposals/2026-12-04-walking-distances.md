@@ -59,5 +59,17 @@ coast 1.39 M. Medians: school 810 m, bus stop 420 m, coast 2.15 km. Check over e
 straight line to its place (beyond the 10 m rounding); first run failed it by up to 35 m because areas joined at nodes
 outside their edge with no leg, now counted. Walk / straight line median 1.34-1.40. Spot check: 1 Lambton Quay,
 Wellington: Wellington Girls' College 370 m, New World 520 m, bus stop at the door, coast 320 m.
+Names (4 Dec): a GP practice whose OSM name starts with "Dr"/"Drs" (13 of 741, e.g. a doctor's own name) is published
+as "GP practice"; the distance is unchanged (D-52: a person's name is not attached to every parcel nearby).
+
+## Step 2 (map), 4 Dec
+Six measures in their own group "Walking distance (OpenStreetMap)" (fixed colour scales: 0-3 km school, bus stop, park;
+0-5 km supermarket, GP; 0-10 km coast; grey = no path within 10 km or no path within 500 m of the parcel), the nearest
+place's name under each in the side panel. build_map.py joins LQ_WALK beside the area ladder (national_source());
+publish_full.sh rebuilds the file when the national index is newer; publish_if_changed.sh counts it as a change;
+check_live.py compares sampled parcels' distances with the file. The page credits OpenStreetMap (ODbL) apart from the
+CC BY sources and links the published file (step 3). The query service gets the walking and area columns together
+when it is deployed (it carries neither yet).
+
 Next: (2) join into the query service and the map as a separate attributed layer (ODbL notice), (3) publish the file
 with its licence, (4) school zones and equity index once Education Counts' licence is known (T-131).

@@ -58,6 +58,14 @@ def test_area_and_coast_join_at_their_edges_and_the_limit_cuts():
     assert not np.isfinite(d[at(1)]) and src[at(1)] == -1   # 900 m: past the 500 m limit
 
 
+def test_gp_practices_named_after_a_doctor_are_not_named():
+    for n in ["Dr Jane Smith", "Dr. A Lee", "Drs Cammack & Evans"]:
+        assert W.public_name("gp", n) == "GP practice", n
+    for n in ["The Doctors", "Onslow Medical Centre", "Drury Medical", "Doctors on Riccarton", None]:
+        assert W.public_name("gp", n) == n, n
+    assert W.public_name("park", "Dr Seuss Reserve") == "Dr Seuss Reserve"   # public place names stay
+
+
 def test_walkable_tags():
     assert W.walkable({"highway": "footway"}) and W.walkable({"highway": "trunk"})
     assert not W.walkable({"highway": "motorway"}) and not W.walkable({"highway": "footway", "foot": "no"})

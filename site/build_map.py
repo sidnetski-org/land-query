@@ -85,6 +85,13 @@ MEASURES = [
     ("flood_area_pct", "Share in the council's mapped flood hazard area (councils mapping it openly; not comparable between councils)", "%", "Hazards", "lin"),
     ("coastal_area_pct", "Share in the council's mapped coastal hazard area (councils mapping it openly; not comparable between councils)", "%", "Hazards", "lin"),
     ("nzdep_decile", "Deprivation index of the neighbourhood, NZDep2023 decile (1 least, 10 most deprived; describes the area's people as a whole, not the parcel's)", "", "Area", "lin"),
+    # T-135: walking distance along OpenStreetMap paths and roads (never straight-line), cut at 10 km; ODbL, credited apart
+    ("walk_school_m", "Walk to the nearest school (OpenStreetMap paths and roads)", "m", "Walking distance (OpenStreetMap)", "lin"),
+    ("walk_bus_stop_m", "Walk to the nearest bus stop (OpenStreetMap)", "m", "Walking distance (OpenStreetMap)", "lin"),
+    ("walk_supermarket_m", "Walk to the nearest supermarket (OpenStreetMap)", "m", "Walking distance (OpenStreetMap)", "lin"),
+    ("walk_gp_m", "Walk to the nearest GP (OpenStreetMap; many GPs are not yet mapped there, so often an overestimate)", "m", "Walking distance (OpenStreetMap)", "lin"),
+    ("walk_park_m", "Walk to the nearest park (OpenStreetMap; to its edge)", "m", "Walking distance (OpenStreetMap)", "lin"),
+    ("walk_coast_m", "Walk to the coast (OpenStreetMap)", "m", "Walking distance (OpenStreetMap)", "lin"),
 ]
 # measures drawn by category (scale "cat"): their values are one of these, stored as its place in the list (1, 2, ...)
 CATS = {"zone_class": ["residential", "rural", "business", "industrial", "open space", "special purpose", "infrastructure", "other"]}
@@ -95,7 +102,9 @@ def num(key, v):
     if key in CATS: return float(CATS[key].index(v) + 1) if v in CATS[key] else None
     return float(v)
 FIXED = {"ground_mean_m": (0, 200), "slope_p90_deg": (0, 35), "ww_pipe_year": (1950, 2020), "ww_pipe_condition_grade": (1, 5),
-         "water_pct": (0, 100), "flood_area_pct": (0, 100), "coastal_area_pct": (0, 100), "lidar_coverage_pct": (0, 100), "flat_pct": (0, 100), "steep_pct": (0, 100), "low_lying_pct": (0, 100), "nzdep_decile": (1, 10)}
+         "water_pct": (0, 100), "flood_area_pct": (0, 100), "coastal_area_pct": (0, 100), "lidar_coverage_pct": (0, 100), "flat_pct": (0, 100), "steep_pct": (0, 100), "low_lying_pct": (0, 100), "nzdep_decile": (1, 10),
+         "walk_school_m": (0, 3000), "walk_bus_stop_m": (0, 3000), "walk_supermarket_m": (0, 5000), "walk_gp_m": (0, 5000),
+         "walk_park_m": (0, 3000), "walk_coast_m": (0, 10000)}
 MKEYS = [m[0] for m in MEASURES]
 NATIONAL_AS = {"upslope_area_max_m2": "catchment_area_max_m2", "lidar_pct": "lidar_coverage_pct"}   # national name -> map name
 COUNCILS = {"k": 0, "p": 1, "n": 2}
@@ -127,10 +136,15 @@ COUNCIL_COLS = ["unit_id", "appellation", "parcel_intent", "rep_x", "rep_y"]
 KAPITI_ONLY = []
 # text shown in the panel under a measure: what the zone is and which plan, what the hazard area is (T-38, T-128)
 NOTES = {"zone_class": ["zone", "zone_plan"], "flood_area_pct": ["flood_area"], "coastal_area_pct": ["coastal_area"],
-         "nzdep_decile": ["sa2_name", "urban_rural_name"]}
+         "nzdep_decile": ["sa2_name", "urban_rural_name"],
+         "walk_school_m": ["walk_school_name"], "walk_bus_stop_m": ["walk_bus_stop_name"], "walk_supermarket_m": ["walk_supermarket_name"],
+         "walk_gp_m": ["walk_gp_name"], "walk_park_m": ["walk_park_name"]}
 # LQ_AREAS (T-132): the area ladder's parcel_areas.parquet (pipeline/areas.py), joined to the national index by parcel
 AREAS = os.environ.get("LQ_AREAS")
 AREA_COLS = ["nzdep_decile", "sa2_name", "urban_rural_name"]
+# LQ_WALK (T-135): pipeline/walking.py's parcel_walk.parquet, joined the same way; its values are ODbL (OpenStreetMap)
+WALK = os.environ.get("LQ_WALK")
+WALK_COLS = [f"walk_{m}_{x}" for m in ["school", "bus_stop", "supermarket", "gp", "park"] for x in ("m", "name")] + ["walk_coast_m"]
 NOTE_FIELDS = [f for fs in NOTES.values() for f in fs]
 DETAIL = ["c", "appellation", "parcel_intent", "address", "territorial_authority"] + MKEYS + NOTE_FIELDS
 
@@ -185,6 +199,14 @@ def write_gz(path, data):
     with open(path, "wb") as f: f.write(gzip.compress(data, compresslevel=6, mtime=0))
 
 
+def national_source(nf, joins):
+    """SQL for the national rows with the columns of each (parquet file, columns) in joins added by parcel_id: the area
+    ladder (T-132) and walking distances (T-135). A parcel missing from a file keeps NULLs; rows are never added or lost."""
+    if not joins: return f"'{nf}'"
+    return (f"(SELECT i.*, {', '.join(f'j{n}.{c}' for n, (f, cs) in enumerate(joins) for c in cs)} FROM '{nf}' i "
+            + " ".join(f"LEFT JOIN '{f}' j{n} USING (parcel_id)" for n, (f, cs) in enumerate(joins)) + ")")
+
+
 def parcels():
     """{id: dict of values} for every parcel: the councils' results where they exist, else the national index."""
     P, stats = {}, {}
@@ -193,10 +215,7 @@ def parcels():
     pilot = None
     if NATIONAL:   # the whole country; full rows only for the pilot region (the rest keep what drawing needs)
         pilot = os.path.join(nd, "index.parquet"); nd_run = "the Greater Wellington pilot"; nf = os.path.join(NATIONAL, "index.parquet")
-    src = f"'{nf}'"
-    if NATIONAL and AREAS:   # the national rows with their area columns (T-132); parcels without an area keep NULLs
-        src = (f"(SELECT i.*, {', '.join('a.' + c for c in AREA_COLS)} FROM '{nf}' i "
-               f"LEFT JOIN '{AREAS}' a USING (parcel_id))")
+    src = national_source(nf, [(f, cs) for f, cs in [(AREAS, AREA_COLS), (WALK, WALK_COLS)] if NATIONAL and f])
     con = duckdb.connect(); rel = con.sql(f"SELECT * FROM {src}"); cols = rel.columns
     want = set(MKEYS) | set(NATIONAL_AS) | set(NOTE_FIELDS) | {"parcel_id", "appellation", "parcel_intent", "rep_x", "rep_y", "address", "territorial_authority", "water_pct"}
     keep = [c for c in cols if c in want]
@@ -224,7 +243,7 @@ def parcels():
             sel = [c for c in ["appellation", "parcel_intent", "address", "territorial_authority"] + [c for c in keep if NATIONAL_AS.get(c, c) in MKEYS or c in NOTE_FIELDS] if c in cols]
             NAT = con.sql(f"SELECT parcel_id, {', '.join(sel)} FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}') ORDER BY parcel_id").df()   # ORDER BY: search files list these rows in this order (4 Dec: two builds differed in 2,938 search files, same rows)
             NAT = NAT.rename(columns=NATIONAL_AS).set_index("parcel_id")
-            for c in AREA_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
+            for c in AREA_COLS + WALK_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
                 if c in NAT.columns: NAT[c] = NAT[c].astype(object).where(NAT[c].notna(), None)
     n_all, nmed = duckdb.sql(f"SELECT count(*), round(median(ground_mean_m), 1) FROM {src}").fetchall()[0]
     if NATIONAL:

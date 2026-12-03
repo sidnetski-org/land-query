@@ -15,6 +15,25 @@ def test_only_the_sea_part_of_a_part_water_parcel_is_drawn_as_water():
     assert len(out) == 1 and abs(out[0].area - 5000) < 1 and out[0].bounds[0] == 100   # half of parcel 1; nothing for 2 (measured 0) or 3 (unknown)
 
 
+def test_area_and_walking_columns_join_the_national_rows_without_adding_or_losing_any():
+    import duckdb, pandas as pd
+    d = tempfile.mkdtemp(); nf, af, wf = (os.path.join(d, n + ".parquet") for n in ("i", "a", "w"))
+    pd.DataFrame(dict(parcel_id=[1, 2, 3], area_m2=[10.0, 20.0, 30.0])).to_parquet(nf)
+    pd.DataFrame(dict(parcel_id=[1, 2], nzdep_decile=[3, 9], sa2_name=["A", "B"], urban_rural_name=["X", "Y"])).to_parquet(af)
+    w = {c: [None, None] for c in B.WALK_COLS}; w["walk_school_m"] = [810.0, None]; w["walk_school_name"] = ["Kura", None]
+    pd.DataFrame(dict(parcel_id=[1, 3], **w)).to_parquet(wf)
+    rows = duckdb.sql(f"SELECT parcel_id, nzdep_decile, walk_school_m, walk_school_name FROM {B.national_source(nf, [(af, B.AREA_COLS), (wf, B.WALK_COLS)])} ORDER BY parcel_id").fetchall()
+    assert rows == [(1, 3, 810.0, "Kura"), (2, 9, None, None), (3, None, None, None)], rows
+    assert B.national_source(nf, []) == f"'{nf}'"
+
+
+def test_walking_measures_and_their_notes_come_from_the_walking_file():
+    walk = [k for k in B.MKEYS if k.startswith("walk_")]
+    assert len(walk) == 6 and set(walk) <= set(B.WALK_COLS)
+    assert all(n in B.WALK_COLS for k in walk for n in B.NOTES.get(k, []))
+    assert all(k in B.FIXED for k in walk)
+
+
 def test_the_page_script_parses():
     """A syntax error in map.js leaves the page stuck on "Loading the map" (10 Nov 2026: a comment swallowed a line's end)."""
     import shutil, subprocess

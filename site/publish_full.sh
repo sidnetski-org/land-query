@@ -12,6 +12,7 @@ set -euo pipefail
 LQ=${LQ:-$HOME/work/projects/land-query}
 NAT=${LQ_NATIONAL:-$HOME/work/projects/land-query-national}
 AREAS=${LQ_AREAS:-$HOME/work/projects/land-query-areas/out/parcel_areas.parquet}   # T-132; left out if missing
+WALK=${LQ_WALK:-$HOME/work/projects/land-query-walk/out/parcel_walk.parquet}          # T-135 (ODbL); left out if missing
 OUT=${OUT:-$HOME/work/projects/landquery-build-full}
 PAGES=${PAGES:-$HOME/work/projects/landquery-pages}
 DATA_URL=${LQ_DATA_URL:-https://landquery-data.seal-relay.workers.dev}
@@ -30,12 +31,18 @@ if [ "${1:-}" != --no-build ]; then
     "$LQ/.venv/bin/python" "$LQ/pipeline/areas.py" build "$NAT/index.parquet" "$A/mb" "$A/nzdep/NZDep2023_MB2023-text.txt" "$A/out" > "$A/build.log" 2>&1 \
       || echo "area ladder rebuild failed ($A/build.log): the map keeps the last one"
   fi
+  W=$(dirname "$(dirname "$WALK")")   # the walking folder: osm/ (the OpenStreetMap extract), out/ (T-135)
+  if [ -s "$W/osm/new-zealand-latest.osm.pbf" ] && [ "$NAT/index.parquet" -nt "$WALK" ]; then   # a newer index: walk again (~6 min)
+    "$LQ/.venv/bin/python" "$LQ/pipeline/walking.py" build "$W/osm/new-zealand-latest.osm.pbf" "$NAT/index.parquet" "$W/out" > "$W/build.log" 2>&1 \
+      || echo "walking distances rebuild failed ($W/build.log): the map keeps the last ones"
+  fi
   # the build that is live now is kept as OUT.prev: the data host holds only the newest build, so going back means
   # deploying that one's data again (live-check rollback below)
   if [ -s "$OUT/site/BUILD.txt" ] && [ "$(cat "$OUT/site/BUILD.txt")" = "$was_live" ]; then rm -rf "$PREV"; mv "$OUT" "$PREV"; fi
   rm -rf "$OUT" && mkdir -p "$OUT"
   ( source "$LQ/.venv/bin/activate"; export LQ_NATIONAL="$NAT" LQ_FULL=1 LQ_DATA_URL="$DATA_URL"
     [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"
+    [ -s "$WALK" ] && export LQ_WALK="$WALK"
     export LQ_LAYERS="${LQ_LAYERS:-$HOME/work/projects/land-query-layers}"   # water, land and coastline saved once per national index (4 Dec); delete a file there to fetch it again
     # incremental build (4 Dec): places kept from build to build and unchanged pieces linked from the last build;
     # delete this folder to force a full build (the output is byte for byte the same either way)
@@ -79,7 +86,7 @@ done
 [ -n "$live" ] || { echo "pushed, but $SITE_URL does not show build $build after 10 minutes"; exit 1; }
 # end-to-end check of what is live (owner 2026-12-03); on failure the previous page (and so the previous build's data,
 # which deploy.sh keeps) goes back
-if ! ( source "$LQ/.venv/bin/activate"; [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"; export LQ_DATA_URL="$DATA_URL"
+if ! ( source "$LQ/.venv/bin/activate"; [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"; [ -s "$WALK" ] && export LQ_WALK="$WALK"; export LQ_DATA_URL="$DATA_URL"
        python3 "$LQ/site/check_live.py" "$OUT/site" "$SITE_URL" ); then
   if [ -n "$was_live" ] && [ "$(cat "$PREV/site/BUILD.txt" 2>/dev/null)" = "$was_live" ] && [ "$(git rev-parse HEAD)" != "$before_page" ]; then   # revert only a page commit this run made
     "$LQ/service/data-worker/deploy.sh" "$PREV/site" \

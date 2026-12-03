@@ -10,7 +10,7 @@ Usage:
       Writes OUT_DIR/parcel_walk.parquet (parcel_id, then per measure: walk_<m>_m, walk_<m>_osm, walk_<m>_name) and
       OUT_DIR/places.parquet (measure, osm, name, x, y NZTM2000 of a point on it) and OUT_DIR/walk.json (extract date, counts, places that reach no path, method, licence).
 """
-import json, os, sys, time
+import json, os, re, sys, time
 import numpy as np, pandas as pd
 import shapely
 from scipy.sparse import csr_matrix
@@ -91,6 +91,16 @@ def read_osm(pbf):
     return h, stamp
 
 
+PERSON_NAMED = re.compile(r"^\s*drs?\.?\s", re.I)
+
+
+def public_name(kind, name):
+    """The place name as published. A GP practice named after its doctor ("Dr Jane Smith") is shown as "GP practice":
+    the distance stays, but a person's name is not attached to every parcel nearby (D-52; 13 of 741 GPs, 4 Dec)."""
+    if kind == "gp" and name and PERSON_NAMED.match(name): return "GP practice"
+    return name
+
+
 def to_nztm(lon, lat):
     from pyproj import Transformer
     tr = Transformer.from_crs(4326, 2193, always_xy=True)
@@ -169,7 +179,7 @@ def build(pbf, index_path, out):
     for kind, oid, name, how, g in h.places:
         if how == "point": geom = tr.transform(*g)
         else: geom = shapely.transform(shapely.from_wkb(bytes.fromhex(g)), lambda c: np.column_stack(tr.transform(c[:, 0], c[:, 1])))
-        places[kind].append((oid, name, how, geom))
+        places[kind].append((oid, public_name(kind, name), how, geom))
     places["coast"] = [(None, None, "line", shapely.LineString(np.column_stack(tr.transform(*np.asarray(c).T)))) for c in h.coast]
     places = {m: _dedupe(v) for m, v in places.items()}
 
