@@ -21,6 +21,8 @@ exec 9>"$HOME/.local/state/claude/landquery-publish.lock"
 flock -n 9 || { echo "another map publish is running: not starting a second"; exit 1; }
 gh_auth=(-c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=\$(vault get 'github oauth sidnetski'); }; f")
 
+PREV=$OUT.prev
+was_live=$(curl -sf "$SITE_URL/BUILD.txt?nocache=$RANDOM" | tr -d '[:space:]' || true)   # the build live before this publish
 if [ "${1:-}" != --no-build ]; then
   cd "$LQ" && git fetch -q origin          # the results branches come from land-query-data
   A=$(dirname "$(dirname "$AREAS")")   # the area ladder's folder: mb/, nzdep/, out/ (T-132)
@@ -28,6 +30,9 @@ if [ "${1:-}" != --no-build ]; then
     "$LQ/.venv/bin/python" "$LQ/pipeline/areas.py" build "$NAT/index.parquet" "$A/mb" "$A/nzdep/NZDep2023_MB2023-text.txt" "$A/out" > "$A/build.log" 2>&1 \
       || echo "area ladder rebuild failed ($A/build.log): the map keeps the last one"
   fi
+  # the build that is live now is kept as OUT.prev: the data host holds only the newest build, so going back means
+  # deploying that one's data again (live-check rollback below)
+  if [ -s "$OUT/site/BUILD.txt" ] && [ "$(cat "$OUT/site/BUILD.txt")" = "$was_live" ]; then rm -rf "$PREV"; mv "$OUT" "$PREV"; fi
   rm -rf "$OUT" && mkdir -p "$OUT"
   ( source "$LQ/.venv/bin/activate"; export LQ_NATIONAL="$NAT" LQ_FULL=1 LQ_DATA_URL="$DATA_URL"
     [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"
@@ -63,8 +68,10 @@ done
 # which deploy.sh keeps) goes back
 if ! ( source "$LQ/.venv/bin/activate"; [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"; export LQ_DATA_URL="$DATA_URL"
        python3 "$LQ/site/check_live.py" "$OUT/site" "$SITE_URL" ); then
-  if git log -1 --format=%s | grep -q "build $build"; then
-    git -c user.name=Claude -c user.email=noreply@anthropic.com revert --no-edit HEAD >/dev/null && git "${gh_auth[@]}" push -q origin gh-pages && echo "live check failed: previous page put back"
-  else echo "live check failed; the page commit is not this build's, nothing reverted"; fi
+  if [ -n "$was_live" ] && [ "$(cat "$PREV/site/BUILD.txt" 2>/dev/null)" = "$was_live" ] && git log -1 --format=%s | grep -q "build $build"; then
+    "$LQ/service/data-worker/deploy.sh" "$PREV/site" \
+      && git -c user.name=Claude -c user.email=noreply@anthropic.com revert --no-edit HEAD >/dev/null && git "${gh_auth[@]}" push -q origin gh-pages \
+      && echo "live check failed: build $was_live (data and page) put back" || echo "live check failed AND the rollback failed: fix by hand"
+  else echo "live check failed; no kept copy of the previous build ($was_live) to put back: fix by hand"; fi
   exit 1
 fi
