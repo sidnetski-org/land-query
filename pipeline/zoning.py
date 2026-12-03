@@ -43,6 +43,9 @@ SOURCES = [
     dict(district="South Waikato District", url="https://services9.arcgis.com/pQ2VGNXWHZ4WkdmW/arcgis/rest/services/Plan_Zones/FeatureServer/1",
          field="ZONE_DESC", plan="South Waikato District Plan",
          licence="CC BY 4.0; the service adds that its information may not be used for the purposes of any legal disputes"),
+    dict(district="Tasman District", url="https://gispublic.tasman.govt.nz/server/rest/services/OpenData/OpenData_Planning_TRMPLand_Zones/MapServer/3",
+         field="ZONES", plan="Tasman Resource Management Plan",
+         licence="CC BY 4.0 (Tasman District Council; data.govt.nz and the council's GeoHub, found 3 Dec 2026, T-133)"),
 ]
 
 # Not used, and why (Nov 2026): Waimakariri's open layer ("Zones Query Layer") in its appeals version covers 23.5% of
@@ -88,6 +91,12 @@ def tidy(name):
 
 def zone_class(name):
     t = tidy(name).lower()
+    head = re.sub(r"\s+deferred\b.*$", "", t)   # "Rural 1 deferred Residential" (Tasman): rural until the deferral lifts,
+    if head != t and _cls(head) not in ("other", None): t = head   # but "Haumoana Te Awanga Deferred Residential" stays residential
+    return _cls(t)
+
+
+def _cls(t):
     for cls, pat in CLASSES:
         if re.search(pat, t): return cls
     return "other" if t.strip() else None

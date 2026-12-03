@@ -1,0 +1,45 @@
+# National zoning in one schema: scope (T-133)
+
+3 Dec 2026. A first scope for T-133, the largest gap the demand deep dive found (no national zoning dataset exists).
+
+## Where we are
+
+The national index carries district plan zones from 13 councils (`pipeline/zoning.py`; about 22% of parcels), found by
+the ArcGIS Online survey of 18 Nov ([findings](../findings/2026-11-18-council-zoning-survey.md)). Each parcel keeps the
+council's own zone name (`zone`), a broad class (`zone_class`: 8 classes from the name) and the plan (`zone_plan`).
+
+## New leads (data.govt.nz catalogue, 3 Dec)
+
+One search of the national catalogue ("zoning", first 500 of 2,024 results; its robots.txt asks general agents to keep
+off the API, so no further pages were read) found zoning not yet used:
+
+| Council | Dataset | Licence on the catalogue | Note |
+| --- | --- | --- | --- |
+| Tasman District | TDC Planning : TRMP : Land – Zones : Zones | CC BY 4.0 | Not in the 18 Nov survey; whole district (about 39,000 parcels) |
+| Upper Hutt City | District Plan Zones | CC BY 4.0 | Known, "not reached yet" |
+| Co-Lab (Waikato councils' shared service) | District Plan Zones; Zoning; Zones | "other" and CC BY 4.0 on different items | Which councils each covers, and the "other" licence, to read |
+| Porirua City | Zones PDP; Zone (Variation 1) | "other" | Already compiled from Porirua's own layers |
+| Whakatāne District | Planning Zones | CC BY 4.0 | The 2016 layer already ruled out (predates the plan) |
+
+The catalogue reads the same council ArcGIS services in most cases, so it adds few councils; the big gaps remain the
+councils that publish zoning only in their own ePlan viewers: Auckland (licence clause, T-35), Hamilton, Tauranga,
+Dunedin, Hutt City, Wellington City (2024 plan, no open licence), Nelson, Napier, Rotorua, Whangārei, Palmerston North
+(terms to read).
+
+## A common schema
+
+The National Planning Standards (2019) set one zone framework that every council's plan must move to: about 30 zone
+names in groups (residential, rural, commercial and mixed use, industrial, open space and recreation, special purpose,
+plus Māori purpose and future urban). Proposal, to confirm against the Standards' own text before building:
+1. keep `zone` (the council's words) and `zone_plan` as now;
+2. add `zone_standard`: the Planning Standards zone name where the council's zone maps to one (most new plans use
+   these names already, so it is often a direct match; older plans need a hand-checked table per council);
+3. keep `zone_class` as the coarse group, derived from `zone_standard` where there is one.
+
+## Next steps, cheapest first
+
+1. Add Tasman and Upper Hutt to `pipeline/zoning.py` (open, whole district): about +57,000 parcels.
+2. Read the Co-Lab items' licences and coverage (which Waikato districts).
+3. Read the Planning Standards zone framework (MfE) and write the `zone_standard` table for the 15 councils.
+4. For the ePlan-only councils: check each viewer's terms for automated use and an open-data statement; contact is
+   ruled out (project rule 2), so any that need permission go to the owner's T-35 list.

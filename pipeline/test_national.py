@@ -657,6 +657,7 @@ def test_a_parcel_takes_the_zone_covering_most_of_it_where_a_council_publishes_z
     assert rows[3]["zone"] is None
     assert ZN.zone_class("Specific Purpose (School)") == "special purpose" and ZN.zone_class("OS8") == "open space" and ZN.zone_class("") is None
     assert ZN.zone_class("Transport") == "infrastructure" and ZN.zone_class("Industrial Park") == "industrial" and ZN.zone_class("Village") == "residential"
+    assert ZN.zone_class("Rural 1 deferred Heavy Industrial") == "rural" and ZN.zone_class("Haumoana Te Awanga Deferred Residential") == "residential"
     assert ZN.tidy("Medium_Density_ResidentialMedium_Density_Residential") == "Medium Density Residential"
 
 def test_the_bulk_count_check_passes_layers_without_counts_and_stops_a_short_one():
