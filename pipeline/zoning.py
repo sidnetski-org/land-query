@@ -46,6 +46,9 @@ SOURCES = [
     dict(district="Tasman District", url="https://gispublic.tasman.govt.nz/server/rest/services/OpenData/OpenData_Planning_TRMPLand_Zones/MapServer/3",
          field="ZONES", plan="Tasman Resource Management Plan",
          licence="CC BY 4.0 (Tasman District Council; data.govt.nz and the council's GeoHub, found 3 Dec 2026, T-133)"),
+    dict(district="Rotorua District", url="https://services6.arcgis.com/NIWVPpy3nWPIOE2J/arcgis/rest/services/Zoning/FeatureServer/0",
+         field="Type", where="Type NOT IN ('Road Buffer', 'Road Parcel')", plan="Rotorua District Plan, operative (2016)",
+         licence="CC BY 4.0 NZ (Rotorua Lakes Council's own ArcGIS item, updated June 2024; found 3 Dec 2026, T-133)"),
 ]
 
 # Not used, and why (Nov 2026): Waimakariri's open layer ("Zones Query Layer") in its appeals version covers 23.5% of
