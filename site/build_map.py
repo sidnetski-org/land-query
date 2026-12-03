@@ -217,8 +217,11 @@ def parcels():
                 if shares: row["zone_class"] = zoning.zone_class(max(shares.items(), key=lambda kv: kv[1])[0])
             row.update(c=c, address=old.get("address"), territorial_authority=old.get("territorial_authority"))
             # measures the council build does not hold (or does not publish) come from the national index, same LINZ parcel
+            # (with the notes that explain them, e.g. the SA2 and town beside the NZDep decile)
             for k in MKEYS + ["rep_x", "rep_y"]:
-                if row.get(k) is None and old.get(k) is not None: row[k] = old[k]
+                if row.get(k) is None and old.get(k) is not None:
+                    row[k] = old[k]
+                    for n in NOTES.get(k, []): row[n] = old.get(n)
             if DETAIL_IDS is not None: DETAIL_IDS.add(row["unit_id"])
             P[row.pop("unit_id")] = row
         n, lid, med = duckdb.sql(f"SELECT count(*), count(ground_mean_m), round(median(ground_mean_m), 1) FROM '{f}'").fetchall()[0]

@@ -182,8 +182,9 @@ def build(index_path, mb_dir, nzdep_path, out):
     pa = parcel_areas(index, mb, nz)
     af = area_figures(index, pa)
     os.makedirs(out, exist_ok=True)
-    pa.to_parquet(os.path.join(out, "parcel_areas.parquet"), index=False)
-    af.to_parquet(os.path.join(out, "area_figures.parquet"), index=False)
+    for df, name in ((af, "area_figures.parquet"), (pa, "parcel_areas.parquet")):   # whole files only: a cut-short write
+        tmp = os.path.join(out, name + ".tmp")                                         # never looks newer than the index
+        df.to_parquet(tmp, index=False); os.replace(tmp, os.path.join(out, name))
     meta = dict(task="T-132", index=os.path.abspath(index_path), parcels=len(pa),
                 placed=Counter(x for x in pa.placed_by.dropna()), unplaced=int(pa.placed_by.isna().sum()),
                 meshblocks=json.load(open(os.path.join(mb_dir, "meshblocks.json"))),
