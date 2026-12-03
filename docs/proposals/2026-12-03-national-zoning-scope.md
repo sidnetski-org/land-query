@@ -62,3 +62,20 @@ should therefore list their zones there; the catalogue (read gently, robots.txt)
 3. Done 3 Dec: `zone_standard` (`pipeline/zoning.py`) by name only, not a hand table: the Standards name or code in any word order, optionally with a sub-zone; a plan's own zones stay empty (no equivalence guessed). On the 3 Dec index: 257,956 of 542,268 zoned parcels. `zone_class` kept as it was (airports and ports stay infrastructure in every plan, where the Standards group them as special purpose).
 4. For the ePlan-only councils: check each viewer's terms for automated use and an open-data statement; contact is
    ruled out (project rule 2), so any that need permission go to the owner's T-35 list.
+
+### Step 4 findings (3 Dec, data.govt.nz catalogue API, `package_search` "zone AND (district plan)", 357 results read)
+
+- Added: Rangitīkei (`EPLAN_zones_2024` layer 48, CC BY 4.0, Planning Standards names, 41 shapes). Taupō's record
+  asks for the statement "This work is a derivative of the Taupō District Plan."; now in its licence text.
+- Environment Canterbury's combined layer (`Canterbury_Operational_District_Plan_Zones_(View)`, CC BY 4.0, refreshed
+  Nov 2026, field `Source` per council) covers nine councils we lack: Hurunui 414 shapes, Ashburton 256, Timaru 227,
+  Mackenzie 192, Selwyn 190, Waitaki 97 (its Canterbury part), Waimakariri 83, Kaikōura 63, Waimate 15. Not added
+  yet: it carries older plans for some (Selwyn's old names, "Inner Plains", "Business 1", though its new plan with
+  Standards names is partly operative; Waimakariri's and Timaru's bare codes, "Res4a", "R 1"). Next: per council,
+  which plan is operative now; add those whose layer matches, with a code table where only codes are given (Timaru:
+  R rural, RES residential, REC recreation, IND industrial, COM commercial; Waimakariri: Res, Bus, RU). Waitaki needs
+  `Zone_Type='ZONE'` (policy areas are mixed in); Mackenzie names sit in `Zone_Type` (`Zone_Description` empty).
+- Waikato District (`District_Plan_Zones_Operative`, CC BY 4.0): the old plan's names ("Living", "Country Living");
+  the same currency check as Canterbury before use.
+- Stale records: Whakatāne's service (2017 plan) is gone; Palmerston North's layer 12 is now "Miscellaneous".
+- Seen: `zone_class("Village Business")` gives residential ("village" matched first).

@@ -31,7 +31,8 @@ SOURCES = [
     dict(district="Western Bay of Plenty District", url="https://map.westernbay.govt.nz/arcgisext/rest/services/District_Plan_WFS/MapServer/66",
          field="CS_PAR_ZONE", plan="Western Bay of Plenty District Plan", licence="CC BY 4.0"),
     dict(district="Taupo District", url="https://services7.arcgis.com/S7DHOirgbYgdtrbR/arcgis/rest/services/Zone_NPS_view/FeatureServer/0",
-         field="Zone", where="Status='Operative'", plan="Taupō District Plan, operative zones", licence="CC BY 4.0"),
+         field="Zone", where="Status='Operative'", plan="Taupō District Plan, operative zones",
+         licence='CC BY 4.0 (Taupō District Council; the council asks for: "This work is a derivative of the Taupō District Plan.", data.govt.nz, read 3 Dec 2026)'),
     dict(district="Waipa District", url="https://services9.arcgis.com/OsxSXqmTWVTZQ9ie/arcgis/rest/services/WaipaDistrictPlan_Zones/FeatureServer/0",
          field="Zone", where="Type IN ('Z', 'RP')", plan="Waipā District Plan", licence="CC BY 4.0"),   # RP: reserves the zones leave as holes
     dict(district="Manawatu District", url="https://services9.arcgis.com/CzWZ8m5FuciqBibe/arcgis/rest/services/District_Plan_Zones/FeatureServer/0",
@@ -49,6 +50,9 @@ SOURCES = [
     dict(district="Rotorua District", url="https://services6.arcgis.com/NIWVPpy3nWPIOE2J/arcgis/rest/services/Zoning/FeatureServer/0",
          field="Type", where="Type NOT IN ('Road Buffer', 'Road Parcel')", plan="Rotorua District Plan, operative (2016)",
          licence="CC BY 4.0 NZ (Rotorua Lakes Council's own ArcGIS item, updated June 2024; found 3 Dec 2026, T-133)"),
+    dict(district="Rangitikei District", url="https://services8.arcgis.com/rH83DoI7Xdq2nG28/arcgis/rest/services/EPLAN_zones_2024/FeatureServer/48",
+         field="Zone", plan="Rangitīkei District Plan, ePlan zones (2024)",
+         licence="CC BY 4.0 (Rangitīkei District Council; data.govt.nz rdc-eplan-zones, updated Dec 2026; found 3 Dec 2026, T-133)"),
 ]
 
 # Not used, and why (Nov 2026): Waimakariri's open layer ("Zones Query Layer") in its appeals version covers 23.5% of
