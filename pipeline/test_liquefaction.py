@@ -260,6 +260,15 @@ def test_auckland_is_registered_disabled_with_its_classes_mapped():
     assert seen == ["Tasman District Council"]
 
 
+def test_the_register_has_tasman_cleared_with_its_credit_and_auckland_not_cleared():
+    sys.path.insert(0, os.path.join(HERE, "..", "service")); import catalogue
+    src, _ = catalogue.load_national()
+    for k in ("liq_class", "liq_pct", "liq_note"):
+        assert src[k]["licence_cleared"] and TASMAN["credit"] in src[k]["licence"], k
+    assert "not a substitute for a geotechnical investigation" in src["liq_class"]["notes"] and "never \"Unlikely\"" in src["liq_class"]["notes"]
+    assert not src["liq_auckland"]["licence_cleared"] and "enabled=False" in src["liq_auckland"]["dataset"]
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)
