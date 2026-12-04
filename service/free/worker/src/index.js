@@ -28,9 +28,10 @@ class Service {
     this.env = env; this.meta = meta; this.served = new Set(meta.columns); this.withheld = new Set(meta.withheld); this.all = new Set(meta.all_columns);
     // service/landquery.py's lists, written into meta.json by build_cells.py (review finding 4: one list, not a copy)
     this.notFilterable = new Set(meta.not_filterable); this.parcelOnly = new Set(meta.parcel_only); this.maxRead = meta.max_read;
+    this.noteOnly = meta.note_only;   // {note column: its class column}: returned, never a condition (T-134)
     this.text = new Set(meta.text_columns); this.kinds = meta.column_kinds;
     // fail closed on a meta.json from before these lists (re-review 5 Dec): no rules would mean no limits
-    for (const k of ["not_filterable", "parcel_only", "max_read", "grid_m", "text_columns", "column_kinds"])
+    for (const k of ["not_filterable", "parcel_only", "note_only", "max_read", "grid_m", "text_columns", "column_kinds"])
       if (meta[k] == null) throw new Error(`meta.json lacks ${k}: rebuild it with build_cells.py`);
   }
 
@@ -149,6 +150,7 @@ class Service {
     if (!this.all.has(c)) throw new QueryError(`unknown column ${pyStr(c)}`);
     if (this.withheld.has(c)) throw new QueryError(`${c} is withheld in public mode, so it cannot be filtered on (${this.meta.why[c]})`);
     if (this.notFilterable.has(c)) throw new QueryError(`${c} is shown with each parcel but cannot be a search condition: it describes the neighbourhood, and searching by it would list addresses by deprivation`);
+    if (Object.hasOwn(this.noteOnly, c)) throw new QueryError(`${c} is a note to read with each parcel, not a search condition: filter on ${this.noteOnly[c]}`);
     const i = c;   // resolved against a cell's own column list later
     if (OPS.has(op)) { const f = OPS.get(op); return { c: i, test: x => x != null && cmp(f, x, v) }; }
     if (op === "in") {
@@ -332,8 +334,9 @@ Tools: about, columns, parcel, search. The about tool lists every source, its li
 Notice: information only, not advice. Derived and modelled values are estimates from public data; check against the
 sources (and with the council) before relying on them. Provided as is, without warranty of any kind.
 Terms of use: https://landquery.sidnetski.com/terms.html
-Contains LINZ data (CC BY 4.0), Stats NZ data (CC BY 4.0), the NZDep2023 index (Otago, CC BY 4.0), and
-council zoning and hazard data (CC BY 4.0); OpenStreetMap-derived walking distances under the ODbL.
+Contains LINZ data (CC BY 4.0), Stats NZ data (CC BY 4.0), the NZDep2023 index (Otago, CC BY 4.0), and council
+zoning, hazard, tsunami zone and liquefaction data (CC BY 4.0; Wairarapa's tsunami zones CC BY 3.0 NZ; each credit in
+about); OpenStreetMap-derived walking distances under the ODbL.
 Contact and source code: https://github.com/sidnetski/land-query (issues).
 `;
 

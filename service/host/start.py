@@ -5,6 +5,9 @@ where the prepared results go. A release is downloaded only if it is not there a
 LANDQ_AREAS_DIR (optional, T-132): a folder holding pipeline/areas.py's parcel_areas.parquet and areas.json for that
 index. When both are there they are joined (each parcel's answer then has `area`); with neither, the service starts
 without them and says so; one alone, or files of another index build, stop the start (prepare_national.area_files).
+LANDQ_TSUNAMI_DIR, LANDQ_LIQUEFACTION_DIR (optional, T-134): pipeline/tsunami.py's and pipeline/liquefaction.py's
+folders for that index (parcel file, build.json, zones.json or areas.json), taken the same way: all three joined, none
+skipped with a warning, a set cut short or parcel files stale against their fetch or the index stop the start.
 """
 import hashlib, json, os, sys, urllib.request
 
@@ -23,18 +26,26 @@ def newest_release():
     raise SystemExit(f"no national-* release in {REPO}")
 
 
-def prepared_as(tag, areas):
-    """What TAG.txt holds for results prepared from release `tag` with these area files (None: without), so new area
-    files beside the same release prepare again."""
-    if not areas: return tag
-    return f"{tag} areas {hashlib.sha256(open(os.path.join(areas, 'areas.json'), 'rb').read()).hexdigest()[:16]}"
+def _h(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()[:16]
 
 
-def prepare_release(tag, assets, areas_dir=None):
-    """Download the release (unless that is already there) and prepare it, with the area files when present."""
-    from prepare_national import area_files, prepare
+def prepared_as(tag, areas, hazards=None):
+    """What TAG.txt holds for results prepared from release `tag` with these area files (None: without) and hazard
+    folders ({kind: folder or None}), so new files beside the same release prepare again."""
+    out = tag + (f" areas {_h(os.path.join(areas, 'areas.json'))}" if areas else "")
+    for kind, d in sorted((hazards or {}).items()):   # build.json names the parcel file's sha256 and the fetches used
+        if d: out += f" {kind} {_h(os.path.join(d, 'build.json'))}"
+    return out
+
+
+def prepare_release(tag, assets, areas_dir=None, tsunami_dir=None, liquefaction_dir=None):
+    """Download the release (unless that is already there) and prepare it, with the area and hazard files when present."""
+    from prepare_national import area_files, hazard_files, prepare
     areas = area_files(areas_dir, if_present=True)
-    want, tf = prepared_as(tag, areas), os.path.join(OUT, "TAG.txt")
+    hazards = {"tsunami": hazard_files("tsunami", tsunami_dir, if_present=True),
+               "liquefaction": hazard_files("liquefaction", liquefaction_dir, if_present=True)}
+    want, tf = prepared_as(tag, areas, hazards), os.path.join(OUT, "TAG.txt")
     if os.path.exists(tf) and open(tf).read().strip() == want:
         print("prepared already:", want); return
     raw = os.path.join(os.path.dirname(OUT), "release"); os.makedirs(raw, exist_ok=True)
@@ -44,13 +55,14 @@ def prepare_release(tag, assets, areas_dir=None):
             print("fetching", tag, name, flush=True)
             urllib.request.urlretrieve(assets[name], os.path.join(raw, name))
         open(have, "w").write(tag)
-    prepare(raw, OUT, areas)
+    prepare(raw, OUT, areas, hazards=hazards)
     open(tf, "w").write(want)
 
 
 def main():
     tag, assets = newest_release()
-    prepare_release(tag, assets, os.environ.get("LANDQ_AREAS_DIR"))
+    prepare_release(tag, assets, os.environ.get("LANDQ_AREAS_DIR"), os.environ.get("LANDQ_TSUNAMI_DIR"),
+                    os.environ.get("LANDQ_LIQUEFACTION_DIR"))
     import runpy
     sys.argv = [os.path.join(os.path.dirname(HERE), "server.py")]
     runpy.run_path(sys.argv[0], run_name="__main__")
