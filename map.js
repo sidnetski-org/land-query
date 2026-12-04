@@ -376,7 +376,7 @@ const COUNCIL = {k:'Kāpiti Coast', p:'Porirua', n:'National index'};
 // The wording is service/area_text.py's (site/test_popup.py runs this part in node and checks both say the same).
 const NZDEP_CAVEAT = "It describes the area's people as a whole, never this parcel or who owns or lives on it.";
 const AREA_CREDIT = 'Areas: Stats NZ, Meshblock Higher Geographies 2023, licensed by Stats NZ for reuse under CC BY 4.0. Deprivation: NZDep2023, University of Otago (Atkinson, Salmond, Crampton, Viggers and Lacey), CC BY 4.0. Licence: creativecommons.org/licenses/by/4.0. Changed by land-query: each parcel takes the values of the meshblock that holds a point inside it.';
-function nzdepDecile(d){ if(d == null || typeof d === 'boolean' || d === '' || !Number.isFinite(Number(d))) return null;
+function nzdepDecile(d){ if(d == null || typeof d === 'boolean' || (typeof d === 'string' && !d.trim()) || !Number.isFinite(Number(d))) return null;
   d = Math.trunc(Number(d)); return d >= 1 && d <= 10 ? d : null; }
 function nzdepMeaning(d){ d = nzdepDecile(d); if(d == null) return null;
   return `Decile ${d} of 10: among the ${d <= 5 ? 10*d + '% least' : 10*(11-d) + '% most'} deprived areas in New Zealand. ${NZDEP_CAVEAT}`; }
@@ -387,7 +387,7 @@ function areaItems(r){ const d = nzdepDecile(r.nzdep_decile);
   if(r.sa2_name) s += `<dt>Neighbourhood (Stats NZ SA2)</dt><dd>${esc(r.sa2_name)}</dd>`;
   if(r.urban_rural_name) s += `<dt>Town (Stats NZ urban or rural area)</dt><dd>${esc(r.urban_rural_name)}</dd>`;
   if(r.territorial_authority) s += `<dt>District</dt><dd>${esc(r.territorial_authority)}</dd>`;
-  if(d != null) s += `<dt>Deprivation (NZDep2023)</dt><dd>${d} of 10</dd><dd class="note">${esc(nzdepMeaning(d))}</dd>`;
+  if(d != null) s += `<dt>Deprivation of the immediate area (NZDep2023, by SA1)</dt><dd>${d} of 10</dd><dd class="note">${esc(nzdepMeaning(d))}</dd>`;
   return s + `<dd class="note">${esc(AREA_CREDIT)}</dd>`; }
 // ---- end area
 
@@ -401,9 +401,10 @@ async function select(hit){ selected = hit; draw(); const det = $('detail');
   const r = Object.fromEntries(meta.detail_fields.map((f,i)=>[f, row[i]]));
   // every measure this parcel has, grouped as in the menu; measures it lacks are left out
   const val = (c, x) => typeof x === 'string' ? x : c.key === 'ww_pipe_year' ? String(x) + ([1979, 1980].includes(x) ? ' (KCDC records many pipes with this year; it may be a placeholder)' : '') : unitFmt(x, c.unit);
-  // the area first (its decile is shown there, with what it means, not again among the measures)
+  // the area first: SA2, town, district and the NZDep decile with what it means (panel only; the decile is not a measure
+  // on the map, review finding 7)
   let items = areaItems(r), grp = '';
-  for(const c of meta.colours){ const x = r[c.key]; if(x == null || c.key === 'nzdep_decile') continue;
+  for(const c of meta.colours){ const x = r[c.key]; if(x == null) continue;
     if(c.group !== grp){ grp = c.group; items += `<dt class="grp">${esc(grp)}</dt><dd></dd>`; }
     items += `<dt>${esc(c.label)}</dt><dd>${esc(val(c, x))}</dd>`;
     // what the value refers to: the zone and its plan, or what the council's hazard area is
