@@ -39,6 +39,7 @@ LEVELS = [(2048, 0.5), (16384, 2.0), (65536, 8.0), (262144, 24.0)]
 # 2nd to 98th percentile unless FIXED says otherwise. A parcel without the value is drawn grey. Each measure is written
 # once, as data/v/{column}.bin.gz (gzipped; float32 per parcel, in the order of the sorted parcel ids; each shape carries its place), and downloaded only when chosen
 CONS_GROUP = "Conservation land (DOC)"   # T-139: its fixed sentences shown once (group_notes)
+TRACKS_GROUP = "DOC tracks"   # T-139: beside conservation land; its credit, dates and caveat shown once (group_notes)
 MEASURES = [
     ("area_m2", "Parcel area", "m²", "Size and shape", "log"),
     ("survey_area_m2", "Surveyed area (on the survey plan)", "m²", "Size and shape", "log"),
@@ -97,6 +98,10 @@ MEASURES = [
     ("cons_dist_m", "Distance to public conservation land (0 where it touches or overlaps the parcel; up to 5 km)", "m", CONS_GROUP, "lin"),
     ("cons_pct", "Share of the parcel that is public conservation land", "%", CONS_GROUP, "lin"),
     ("cons_strip_m", "Distance to a marginal strip (land along water kept for conservation and public access; 0 where one touches the parcel; up to 5 km)", "m", CONS_GROUP, "lin"),
+    # T-139: DOC's tracks, nearest to each parcel (pipeline/tracks.py); straight line, never a walking distance; DOC's
+    # asset record, not track status
+    ("track_type", "Nearest DOC track, DOC's type (straight line, up to 5 km; DOC's asset record, not track status: check doc.govt.nz before going)", "", TRACKS_GROUP, "cat"),
+    ("track_dist_m", "Straight-line distance to the nearest DOC track (0 where one crosses the parcel or passes within 3 m; up to 5 km; not a walking distance)", "m", TRACKS_GROUP, "lin"),
     # T-135: walking distance along OpenStreetMap paths and roads (never straight-line), cut at 10 km; ODbL, credited apart
     ("walk_school_m", "Walk to the nearest school (OpenStreetMap paths and roads)", "m", "Walking distance (OpenStreetMap)", "lin"),
     ("walk_bus_stop_m", "Walk to the nearest bus stop (OpenStreetMap)", "m", "Walking distance (OpenStreetMap)", "lin"),
@@ -109,7 +114,10 @@ MEASURES = [
 CATS = {"zone_class": ["residential", "rural", "business", "industrial", "open space", "special purpose", "infrastructure", "other"],
         "tsunami_zone": ["Red", "Orange", "Yellow", "Blue", "Outside"],
         "liq_class": ["High", "Medium", "Possible", "Low", "Unlikely", "Very low", "Undetermined", "Outside"],
-        "cons_type": ["National park", "Conservation area", "Reserve", "Marginal strip", "Wildlife area", "None within 5 km"]}
+        "cons_type": ["National park", "Conservation area", "Reserve", "Marginal strip", "Wildlife area", "None within 5 km"],
+        # DOC tracks: the eight classes (the shader holds 8 colours); "None within 5 km" is drawn as no value (CAT_NONE)
+        "track_type": ["Short walk", "Short walk, easy access (wheelchair)", "Walking track", "Great Walk", "Easy tramping track",
+                       "Tramping track", "Route", "Cycle track"]}
 # colours of a category measure whose classes have colours of their own (the page's palette otherwise)
 CAT_PAL = {"tsunami_zone": ["#d7301f", "#f28e2b", "#f2d03b", "#3f78c4", "#9b97a8"],   # Outside a neutral slate, never a "safe" green
            # liquefaction: warm for the classes where damage is possible, pale blue-greys for Unlikely and Very low (never
@@ -118,11 +126,15 @@ CAT_PAL = {"tsunami_zone": ["#d7301f", "#f28e2b", "#f2d03b", "#3f78c4", "#9b97a8
            "liq_class": ["#b2182b", "#ef6548", "#f28e2b", "#f2d03b", "#a6bddb", "#d0d1e6", "#c8c2b4", "#9b97a8"],
            # conservation land: greens for the land classes, marginal strips the blue of water (public access along it),
            # none within 5 km the same neutral slate as tsunami's Outside
-           "cons_type": ["#1b7837", "#5aae61", "#a6dba0", "#2c7fb8", "#80cdc1", "#9b97a8"]}
+           "cons_type": ["#1b7837", "#5aae61", "#a6dba0", "#2c7fb8", "#80cdc1", "#9b97a8"],
+           # DOC tracks: light to dark browns from short walks to routes (DOC's grading), the wheelchair walks a blue of
+           # their own, Great Walks a deep green, cycle tracks purple
+           "track_type": ["#f6d8a8", "#6baed6", "#e0a96d", "#238b45", "#c4793a", "#8c4a1c", "#4a2108", "#7b5ea7"]}
 # the legend's key for parcels with no value, per category measure
 CAT_NONE = {"zone_class": "No zoning published openly", "tsunami_zone": "No tsunami zones published openly",
             "liq_class": "Not assessed, or no liquefaction assessment published openly",
-            "cons_type": "Not placed (no parcel shape)"}
+            "cons_type": "Not placed (no parcel shape)",
+            "track_type": "No DOC track within 5 km (or no parcel shape)"}
 
 
 def num(key, v):
@@ -130,7 +142,7 @@ def num(key, v):
     if key in CATS: return float(CATS[key].index(v) + 1) if v in CATS[key] else None
     return float(v)
 FIXED = {"ground_mean_m": (0, 200), "slope_p90_deg": (0, 35), "ww_pipe_year": (1950, 2020), "ww_pipe_condition_grade": (1, 5),
-         "water_pct": (0, 100), "flood_area_pct": (0, 100), "coastal_area_pct": (0, 100), "tsunami_zone_pct": (0, 100), "liq_pct": (0, 100), "cons_pct": (0, 100), "cons_dist_m": (0, 5000), "cons_strip_m": (0, 5000), "lidar_coverage_pct": (0, 100), "flat_pct": (0, 100), "steep_pct": (0, 100), "low_lying_pct": (0, 100),
+         "water_pct": (0, 100), "flood_area_pct": (0, 100), "coastal_area_pct": (0, 100), "tsunami_zone_pct": (0, 100), "liq_pct": (0, 100), "cons_pct": (0, 100), "cons_dist_m": (0, 5000), "cons_strip_m": (0, 5000), "track_dist_m": (0, 5000), "lidar_coverage_pct": (0, 100), "flat_pct": (0, 100), "steep_pct": (0, 100), "low_lying_pct": (0, 100),
          "walk_school_m": (0, 3000), "walk_bus_stop_m": (0, 3000), "walk_supermarket_m": (0, 5000), "walk_gp_m": (0, 5000),
          "walk_park_m": (0, 3000), "walk_coast_m": (0, 10000)}
 MKEYS = [m[0] for m in MEASURES]
@@ -164,7 +176,7 @@ COUNCIL_COLS = ["unit_id", "appellation", "parcel_intent", "rep_x", "rep_y"]
 KAPITI_ONLY = []
 # text shown in the panel under a measure: what the zone is and which plan, what the hazard area is (T-38, T-128)
 NOTES = {"zone_class": ["zone", "zone_plan"], "flood_area_pct": ["flood_area"], "coastal_area_pct": ["coastal_area"],
-         "tsunami_zone": ["tsunami_zone_note"], "liq_class": ["liq_note"], "cons_type": ["cons_note_map"],
+         "tsunami_zone": ["tsunami_zone_note"], "liq_class": ["liq_note"], "cons_type": ["cons_note_map"], "track_type": ["track_note_map"],
          "walk_school_m": ["walk_school_name"], "walk_bus_stop_m": ["walk_bus_stop_name"], "walk_supermarket_m": ["walk_supermarket_name"],
          "walk_gp_m": ["walk_gp_name"], "walk_park_m": ["walk_park_name"]}
 # LQ_AREAS (T-132): the area ladder's parcel_areas.parquet (pipeline/areas.py), joined to the national index by parcel.
@@ -192,6 +204,11 @@ LIQ_COLS = ["liq_class", "liq_pct", "liq_note"]
 # side panel's 1.7 GB)
 CONSERVATION = os.environ.get("LQ_CONSERVATION")
 CONS_COLS = ["cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note_map"]
+# LQ_TRACKS (T-139): pipeline/tracks.py's parcel_tracks.parquet, joined the same way; the short note (track_note_map:
+# name, class, distance) per parcel, the fixed sentences (DOC's dates, "may now be out of date", credit, caveat) once on
+# the page from the build.json beside the file. The query services keep track_name and the full track_note
+TRACKS = os.environ.get("LQ_TRACKS")
+TRACK_COLS = ["track_type", "track_dist_m", "track_note_map"]
 WALK_COLS = [f"walk_{m}_{x}" for m in ["school", "bus_stop", "supermarket", "gp", "park"] for x in ("m", "name")] + ["walk_coast_m"]
 NOTE_FIELDS = [f for fs in NOTES.values() for f in fs]
 PANEL_ONLY = [c for c in AREA_COLS if c not in NOTE_FIELDS]   # shown in the panel, not drawn
@@ -325,12 +342,28 @@ def area_stats_file():
     return "area_sa2.json"
 
 
+def tracks_page_note(f):
+    """The DOC tracks group's fixed sentences, once on the page, from the tracks' record in build.json beside
+    parcel_tracks.parquet (tracks.page_note: DOC's dates, acquired and "may now be out of date", credit, caveat). None
+    where build.json has no record."""
+    import tracks
+    b = os.path.join(os.path.dirname(os.path.abspath(f)), "build.json")
+    rec = json.load(open(b)).get("tracks") if os.path.exists(b) else None
+    if not rec: print(f"WARNING: {b} has no tracks record: the page names DOC without its dates; rebuild with pipeline/tracks.py build"); return None
+    return tracks.page_note(rec)
+
+
 def group_notes():
     """{measure group: words shown once on the page}, for the joined sources whose fixed sentences are kept out of each
-    parcel's note (conservation land)."""
-    if not (NATIONAL and CONSERVATION): return {}
-    n = cons_page_note(CONSERVATION)
-    return {CONS_GROUP: n} if n else {}
+    parcel's note (conservation land, DOC tracks)."""
+    out = {}
+    if NATIONAL and CONSERVATION:
+        n = cons_page_note(CONSERVATION)
+        if n: out[CONS_GROUP] = n
+    if NATIONAL and TRACKS:
+        n = tracks_page_note(TRACKS)
+        if n: out[TRACKS_GROUP] = n
+    return out
 
 
 def parcels():
@@ -341,7 +374,7 @@ def parcels():
     pilot = None
     if NATIONAL:   # the whole country; full rows only for the pilot region (the rest keep what drawing needs)
         pilot = os.path.join(nd, "index.parquet"); nd_run = "the Greater Wellington pilot"; nf = os.path.join(NATIONAL, "index.parquet")
-    joins = [(f, cs) for f, cs in [(AREAS, AREA_COLS), (WALK, WALK_COLS), (TSUNAMI, TSUNAMI_COLS), (LIQUEFACTION, LIQ_COLS), (CONSERVATION, CONS_COLS)] if NATIONAL and f]
+    joins = [(f, cs) for f, cs in [(AREAS, AREA_COLS), (WALK, WALK_COLS), (TSUNAMI, TSUNAMI_COLS), (LIQUEFACTION, LIQ_COLS), (CONSERVATION, CONS_COLS), (TRACKS, TRACK_COLS)] if NATIONAL and f]
     check_joins(nf, joins)
     src = national_source(nf, joins)
     con = duckdb.connect(); rel = con.sql(f"SELECT * FROM {src}"); cols = rel.columns
@@ -371,7 +404,7 @@ def parcels():
             sel = [c for c in ["appellation", "parcel_intent", "address", "territorial_authority"] + [c for c in keep if NATIONAL_AS.get(c, c) in MKEYS or c in NOTE_FIELDS or c in PANEL_ONLY] if c in cols]
             NAT = con.sql(f"SELECT parcel_id, {', '.join(sel)} FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}') ORDER BY parcel_id").df()   # ORDER BY: search files list these rows in this order (4 Dec: two builds differed in 2,938 search files, same rows)
             NAT = NAT.rename(columns=NATIONAL_AS).set_index("parcel_id")
-            for c in AREA_COLS + WALK_COLS + TSUNAMI_COLS + LIQ_COLS + CONS_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
+            for c in AREA_COLS + WALK_COLS + TSUNAMI_COLS + LIQ_COLS + CONS_COLS + TRACK_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
                 if c not in NAT.columns or NAT[c].dtype.kind == "f": continue   # floats keep NaN: clean_column writes None
                 if str(NAT[c].dtype) in ("str", "string") or NAT[c].dtype == object:   # few distinct names (2.5M rows): each name
                     codes, uniq = NAT[c].factorize()   # a category: codes, not one str object a row (4 Dec: +1.4 GB); missing

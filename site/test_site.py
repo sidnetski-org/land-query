@@ -180,7 +180,7 @@ def test_conservation_land_joins_the_national_rows_in_its_own_group_and_colours(
     assert pal[-1] == B.CAT_PAL["tsunami_zone"][-1]   # none within 5 km: the neutral slate
     assert set(B.CONS_COLS) - {"cons_note_map"} <= set(B.MKEYS) and "cons_note_map" in B.NOTE_FIELDS
     src = open(os.path.join(HERE, "build_map.py")).read()
-    assert "(CONSERVATION, CONS_COLS)] if NATIONAL and f]" in src and "LIQ_COLS + CONS_COLS:" in src   # joined and checked
+    assert "(CONSERVATION, CONS_COLS)" in src and "if NATIONAL and f]" in src and "LIQ_COLS + CONS_COLS" in src   # joined and checked
 
 
 def test_a_conservation_file_naming_a_parcel_twice_stops_the_build():
@@ -239,6 +239,82 @@ def test_the_map_page_credits_doc_for_conservation_land():
     assert credit == "Contains DOC Public Conservation Land data from the Department of Conservation, licensed CC BY 4.0"
     assert credit in sources and credit in footer and "check with DOC and the title" in sources
 
+
+# ---- T-139: DOC tracks ----
+
+def test_doc_tracks_join_the_national_rows_in_their_own_group_and_colours():
+    """track_type and track_dist_m come from LQ_TRACKS's parquet as conservation land's do, in a group of their own
+    ("DOC tracks", beside "Conservation land (DOC)"); the eight classes are the pipeline's, in order (the shader holds 8
+    colours), "None within 5 km" drawn as no value with its own legend words; the short note (track_note_map, never
+    the services' track_note) under the class; joined and checked like the other files."""
+    import duckdb, pandas as pd, sys
+    d = tempfile.mkdtemp(); nf, tf = os.path.join(d, "i.parquet"), os.path.join(d, "t.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2, 3], area_m2=[10.0, 20.0, 30.0])).to_parquet(nf)
+    pd.DataFrame(dict(parcel_id=[1, 2], track_type=["Great Walk", "None within 5 km"], track_dist_m=[0.0, None],
+                      track_name=["G", None], track_note=["n", "n"], track_note_map=["m", None])).to_parquet(tf)
+    rows = duckdb.sql(f"SELECT parcel_id, track_type, track_dist_m, track_note_map FROM {B.national_source(nf, [(tf, B.TRACK_COLS)])} ORDER BY parcel_id").fetchall()
+    assert rows == [(1, "Great Walk", 0.0, "m"), (2, "None within 5 km", None, None), (3, None, None, None)], rows
+    assert "track_note" not in B.DETAIL and "track_name" not in B.DETAIL   # the services' columns stay out of the panel
+    m = {k: (label, group, scale) for k, label, _, group, scale in B.MEASURES}
+    assert m["track_type"][1:] == ("DOC tracks", "cat") and "not track status: check doc.govt.nz before going" in m["track_type"][0]
+    assert m["track_dist_m"][1:] == ("DOC tracks", "lin") and "not a walking distance" in m["track_dist_m"][0]
+    order = [g for _, _, _, g, _ in B.MEASURES]; assert order.index("DOC tracks") == len(order) - order[::-1].index("Conservation land (DOC)")
+    sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import tracks
+    assert B.CATS["track_type"] == tracks.CLASSES and B.num("track_type", tracks.NONE) is None   # drawn as no value
+    assert "No DOC track within 5 km" in B.CAT_NONE["track_type"] and B.FIXED["track_dist_m"] == (0, tracks.CAP)
+    pal = B.CAT_PAL["track_type"]; assert len(pal) == len(B.CATS["track_type"]) <= 8 and len(set(pal)) == len(pal)
+    assert B.NOTES["track_type"] == ["track_note_map"] and set(B.TRACK_COLS) - {"track_note_map"} <= set(B.MKEYS)
+    src = open(os.path.join(HERE, "build_map.py")).read()
+    assert "(TRACKS, TRACK_COLS)] if NATIONAL and f]" in src and "CONS_COLS + TRACK_COLS:" in src   # joined and checked
+
+
+def test_a_tracks_file_naming_a_parcel_twice_or_without_the_map_note_stops_the_build():
+    import pandas as pd
+    d = tempfile.mkdtemp(); nf, tf = os.path.join(d, "index.parquet"), os.path.join(d, "parcel_tracks.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2])).to_parquet(nf)
+    pd.DataFrame(dict(parcel_id=[2, 2], track_type=["Route", "Route"], track_dist_m=[0.0, 0.0], track_note_map=["m", "m"])).to_parquet(tf)
+    try: B.check_joins(nf, [(tf, B.TRACK_COLS)]); assert False
+    except SystemExit as e: assert "more than once" in str(e)
+    pd.DataFrame(dict(parcel_id=[2], track_type=["Route"], track_dist_m=[0.0])).to_parquet(tf)
+    try: B.check_joins(nf, [(tf, B.TRACK_COLS)]); assert False
+    except SystemExit as e: assert "no column track_note_map" in str(e)
+
+
+def test_the_tracks_groups_fixed_words_are_once_on_the_page_from_build_json():
+    """DOC's edit date, when the tracks were acquired, "it may now be out of date" (the licence asks for both), the
+    credit and "DOC's asset record, not track status" are in meta.json's group_notes once (from build.json's tracks
+    record), never in each parcel's row; both groups' notes sit side by side."""
+    import json, sys
+    sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import tracks, conservation
+    d = tempfile.mkdtemp(); tf = os.path.join(d, "parcel_tracks.parquet"); open(tf, "w").close()
+    rec = dict(tracks.SOURCE, fetched="2026-12-05T02:00:00Z", edited="2026-12-04", tracks=3259)
+    json.dump(dict(parcels=1, tracks=rec), open(os.path.join(d, "build.json"), "w"))
+    n = B.tracks_page_note(tf)
+    assert n.startswith("DOC Tracks (layer last edited 2026-12-04), acquired from DOC on 2026-12-05; it may now be out of date. "
+                        "Contains DOC Tracks data from the Department of Conservation, licensed CC BY 4.0. "
+                        "DOC's asset record, not track status: check doc.govt.nz before going."), n
+    assert n.count(tracks.SOURCE["credit"]) == 1
+    c = tempfile.mkdtemp(); cf = os.path.join(c, "parcel_conservation.parquet"); open(cf, "w").close()
+    json.dump(dict(parcels=1, lands=dict(conservation.SOURCE, fetched="2026-12-05T02:00:00Z", edited="2026-12-04")), open(os.path.join(c, "build.json"), "w"))
+    old = (B.NATIONAL, B.CONSERVATION, B.TRACKS)
+    try:
+        B.NATIONAL, B.CONSERVATION, B.TRACKS = "x", None, tf; assert B.group_notes() == {"DOC tracks": n}
+        B.CONSERVATION = cf; g = B.group_notes(); assert list(g) == ["Conservation land (DOC)", "DOC tracks"] and g["DOC tracks"] == n
+        B.TRACKS = None; assert list(B.group_notes()) == ["Conservation land (DOC)"]
+    finally: B.NATIONAL, B.CONSERVATION, B.TRACKS = old
+    json.dump(dict(parcels=1), open(os.path.join(d, "build.json"), "w")); assert B.tracks_page_note(tf) is None   # no record
+
+
+def test_the_map_page_credits_doc_for_tracks_and_says_it_may_be_out_of_date():
+    page = open(os.path.join(HERE, "map.html"), encoding="utf-8").read()
+    sources = page[page.index('id="sources"'):page.index("</section>", page.index('id="sources"'))]
+    footer = page[page.index("<footer"):page.index("</footer>")]
+    import sys; sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import tracks
+    credit = tracks.SOURCE["credit"]
+    assert credit == "Contains DOC Tracks data from the Department of Conservation, licensed CC BY 4.0"
+    assert sources.count(credit) == 1 and footer.count(credit) == 1 and tracks.CAVEAT in sources
+    assert "may now be out of date" in sources and "may now be out of date" in footer
+    assert "Deprecated" not in page and "EAM" not in page
 
 def test_the_page_script_parses():
     """A syntax error in map.js leaves the page stuck on "Loading the map" (10 Nov 2026: a comment swallowed a line's end)."""
@@ -529,6 +605,26 @@ def test_publish_places_conservation_parcels_again_after_a_refetch_or_a_new_inde
     assert 'test_area_stats.py >/dev/null' in gate and 'area_stats $(mtime "$STATS/area_stats.json")' in gate   # T-139
 
 
+def test_publish_places_tracks_parcels_again_after_a_refetch_or_a_new_index():
+    """As conservation land's (T-139): tracks.py fetch (monthly) writes tracks.json; the next publish places parcels again."""
+    import re, subprocess
+    line = next(l for l in open(os.path.join(HERE, "publish_full.sh")) if 'TRACKS")/tracks.parquet" ]' in l)
+    assert 'tracks.py" build "$NAT/index.parquet" "$(dirname "$TRACKS")"' in open(os.path.join(HERE, "publish_full.sh")).read()
+    cond = re.search(r"if (.*); then", line).group(1)
+    d = tempfile.mkdtemp(); T = os.path.join(d, "parcel_tracks.parquet"); idx = os.path.join(d, "index.parquet")
+    def touch(path, t): open(path, "a").write("x"); os.utime(path, (t, t))
+    def rebuilds(): return subprocess.run(["bash", "-c", f"if {cond}; then echo yes; fi"], env=dict(os.environ, NAT=d, TRACKS=T),
+                                          capture_output=True, text=True).stdout.strip() == "yes"
+    touch(idx, 100); touch(os.path.join(d, "tracks.parquet"), 100); touch(os.path.join(d, "tracks.json"), 100); touch(T, 200)
+    assert not rebuilds()
+    touch(os.path.join(d, "tracks.json"), 300); assert rebuilds()
+    touch(os.path.join(d, "tracks.json"), 100); touch(idx, 300); assert rebuilds()
+    os.remove(os.path.join(d, "tracks.parquet")); assert not rebuilds()   # never fetched: nothing to place
+    pub = open(os.path.join(HERE, "publish_full.sh")).read()
+    assert pub.count('[ -s "$TRACKS" ] && export LQ_TRACKS="$TRACKS"') == 2   # the build and the live check
+    gate = open(os.path.join(HERE, "publish_if_changed.sh")).read()
+    assert 'test_tracks.py >/dev/null' in gate and 'tracks $(mtime "$TRACKS")' in gate
+
 def test_the_map_links_the_terms_of_use_and_the_build_and_publish_carry_them():
     """T-138: the map's footer links terms.html; the page says information only, never advice, no warranty, liability
     nil, and points to the credits; the build copies it beside index.html and the publish sends it to Pages, never
@@ -563,7 +659,7 @@ def run_publish_if_changed(missing=(), runs=1):
     def script(rel, body):
         f = os.path.join(lq, rel); open(f, "w").write("#!/bin/sh\n" + body + "\n"); os.chmod(f, 0o755)
     script(".venv/bin/python", f'exec {sys.executable} "$@"')
-    for f in ("test_areas.py", "test_tsunami.py", "test_liquefaction.py", "test_conservation.py", "test_area_stats.py"): open(os.path.join(lq, "pipeline", f), "w").write("")
+    for f in ("test_areas.py", "test_tsunami.py", "test_liquefaction.py", "test_conservation.py", "test_tracks.py", "test_area_stats.py"): open(os.path.join(lq, "pipeline", f), "w").write("")
     script("site/publish_full.sh", 'echo map >> "$HOME/ran"')
     script("service/free/publish_free_if_changed.sh", 'echo free >> "$HOME/ran"')
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
@@ -576,13 +672,14 @@ def run_publish_if_changed(missing=(), runs=1):
     files = dict(index=os.path.join(data, "RUN_ID"), areas=os.path.join(data, "parcel_areas.parquet"),
                  walk=os.path.join(data, "parcel_walk.parquet"), tsunami=os.path.join(data, "parcel_tsunami.parquet"),
                  liquefaction=os.path.join(data, "parcel_liquefaction.parquet"), conservation=os.path.join(data, "parcel_conservation.parquet"),
-                 area_stats=os.path.join(data, "area_stats.json"))   # T-139: beside the area ladder's file
+                 tracks=os.path.join(data, "parcel_tracks.parquet"), area_stats=os.path.join(data, "area_stats.json"))   # T-139: beside the area ladder's file
     for k, f in files.items():
         if k not in missing: open(f, "w").write("123\n")
     # never the caller's LQ_* (publish_full.sh runs these tests with its own LQ_AREA_STATS exported: 5 Dec, the stray
     # value pointed at the real area_stats.json and the "missing area_stats" case failed, stopping the publish)
     env = dict({k: v for k, v in os.environ.items() if not k.startswith("LQ_")}, HOME=home, LQ=lq, LQ_NATIONAL=data, LQ_AREAS=files["areas"], LQ_WALK=files["walk"],
-               LQ_TSUNAMI=files["tsunami"], LQ_LIQUEFACTION=files["liquefaction"], LQ_CONSERVATION=files["conservation"])
+               LQ_TSUNAMI=files["tsunami"], LQ_LIQUEFACTION=files["liquefaction"], LQ_CONSERVATION=files["conservation"],
+               LQ_TRACKS=files["tracks"])
     codes, out = [], ""
     for _ in range(runs):
         r = subprocess.run(["bash", os.path.join(HERE, "publish_if_changed.sh")], env=env, capture_output=True, text=True)
@@ -599,8 +696,8 @@ def test_the_map_publish_goes_on_when_an_input_file_is_missing():
     if not (shutil.which("git") and shutil.which("flock")): print("SKIPPED without git and flock"); return
     codes, out, ran = run_publish_if_changed()
     assert codes == [0] and ran == ["map", "free"] and "published: code " in out, out
-    for gone in (("tsunami",), ("liquefaction",), ("conservation",), ("walk",), ("areas",), ("index",), ("area_stats",),
-                 ("areas", "walk", "tsunami", "liquefaction", "conservation", "area_stats")):
+    for gone in (("tsunami",), ("liquefaction",), ("conservation",), ("tracks",), ("walk",), ("areas",), ("index",), ("area_stats",),
+                 ("areas", "walk", "tsunami", "liquefaction", "conservation", "tracks", "area_stats")):
         codes, out, ran = run_publish_if_changed(gone, runs=2)
         assert codes == [0, 0] and ran == ["map", "free"], (gone, codes, out)
         assert "published: code " in out and "nothing changed since the last publish" in out, (gone, out)
@@ -659,7 +756,7 @@ def test_the_live_check_compares_the_sa2_lines_file_with_the_build_and_with_area
     def get(url):
         if "/builds/" not in url: return f"<html>{build} {data_url}/builds/{build}/</html>".encode()
         return open(os.path.join(live, "data", url.split(f"/builds/{build}/")[1].split("?")[0]), "rb").read()
-    old = (C.get, C.N_RANDOM, {k: os.environ.get(k) for k in ("LQ_AREA_STATS", "LQ_DATA_URL", "LQ_AREAS", "LQ_TSUNAMI", "LQ_LIQUEFACTION", "LQ_CONSERVATION", "LQ_WALK")})
+    old = (C.get, C.N_RANDOM, {k: os.environ.get(k) for k in ("LQ_AREA_STATS", "LQ_DATA_URL", "LQ_AREAS", "LQ_TSUNAMI", "LQ_LIQUEFACTION", "LQ_CONSERVATION", "LQ_TRACKS", "LQ_WALK")})
     C.get, C.N_RANDOM = get, len(ids) - len(C.FIXED)
     for k in old[2]: os.environ.pop(k, None)
     os.environ.update(LQ_AREA_STATS=st, LQ_DATA_URL=data_url)
@@ -747,6 +844,63 @@ def test_the_live_check_compares_tsunami_and_liquefaction_values_with_their_file
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
 
+
+
+def test_the_live_check_compares_doc_tracks_with_their_file_and_the_group_note():
+    """T-139: check_live.py checks each sample parcel's track class, distance (to the metre) and short note against
+    LQ_TRACKS's file (a parcel missing from it must be empty on the map), and the page's DOC tracks group note against
+    the build.json beside it."""
+    import json, pandas as pd, sys, contextlib, io
+    import check_live as C
+    sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import tracks
+    site, live, td = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
+    build, data_url = "b124", "https://data.example"
+    cols = ["c", "track_type", "track_dist_m", "track_note_map"]
+    ids = C.FIXED + [11, 12, 13]
+    good = {p: ["n", None, None, None] for p in ids}
+    good[C.FIXED[0]] = ["n", "Great Walk", 0.0, "G (Great Walk), at the parcel"]
+    good[11] = ["n", "None within 5 km", None, None]
+    good[12] = ["n", "Route", 352.0, "R (Route), 352 m"]
+    tf = os.path.join(td, "parcel_tracks.parquet")
+    pd.DataFrame(dict(parcel_id=[C.FIXED[0], 11, 12], track_type=["Great Walk", "None within 5 km", "Route"],
+                      track_dist_m=[0.0, None, 352.0], track_name=["G", None, "R"], track_note=["full", "full", "full"],
+                      track_note_map=["G (Great Walk), at the parcel", None, "R (Route), 352 m"])).to_parquet(tf)
+    rec = dict(tracks.SOURCE, fetched="2026-12-05T02:00:00Z", edited="2026-12-04")
+    json.dump(dict(tracks=rec), open(os.path.join(td, "build.json"), "w"))
+    group = {"DOC tracks": tracks.page_note(rec)}
+    def write(rows, groups=group):
+        for d in (site, live):
+            os.makedirs(os.path.join(d, "data", "detail"), exist_ok=True)
+            open(os.path.join(d, "BUILD.txt"), "w").write(build)
+            json.dump(dict(detail_fields=cols, group_notes=groups), open(os.path.join(d, "data", "meta.json"), "w"))
+            json.dump({}, open(os.path.join(d, "data", "search.json"), "w"))
+            json.dump({str(p): r for p, r in rows.items()}, open(os.path.join(d, "data", "detail", "0.json"), "w"))
+    def get(url):
+        if "/builds/" not in url: return f"<html>{build} {data_url}/builds/{build}/</html>".encode()
+        return open(os.path.join(live, "data", url.split(f"/builds/{build}/")[1].split("?")[0]), "rb").read()
+    keys = ("LQ_AREA_STATS", "LQ_DATA_URL", "LQ_AREAS", "LQ_TSUNAMI", "LQ_LIQUEFACTION", "LQ_CONSERVATION", "LQ_TRACKS", "LQ_WALK")
+    old = (C.get, C.N_RANDOM, {k: os.environ.get(k) for k in keys})
+    for k in keys: os.environ.pop(k, None)
+    C.get, C.N_RANDOM = get, len(ids)
+    os.environ.update(LQ_TRACKS=tf, LQ_DATA_URL=data_url)
+    try:
+        write(good); out = io.StringIO()
+        with contextlib.redirect_stdout(out): assert C.main(site, "https://site.example") == 0, out.getvalue()
+        for p, i, v in [(12, 1, "Tramping track"), (12, 2, 354.0), (C.FIXED[0], 2, 4.0), (11, 2, 10.0), (12, 3, "full"),
+                        (13, 1, "Route")]:
+            bad = {k: list(r) for k, r in good.items()}; bad[p][i] = v; write(bad)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): assert C.main(site, "https://site.example") == 1
+            assert f"FAIL parcel {p}: DOC tracks values" in out.getvalue(), out.getvalue()
+        for groups in ({}, {"DOC tracks": "DOC Tracks, acquired 2026-11-05"}):
+            write(good, groups); out = io.StringIO()
+            with contextlib.redirect_stdout(out): assert C.main(site, "https://site.example") == 1
+            assert "FAIL DOC tracks group note on the page" in out.getvalue(), out.getvalue()
+    finally:
+        C.get, C.N_RANDOM = old[0], old[1]
+        for k, v in old[2].items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
 
 if __name__ == "__main__":
     for name, f in list(globals().items()):
