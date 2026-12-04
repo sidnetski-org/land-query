@@ -65,7 +65,7 @@ def http_checks(lq, bad):
     """The HTTP layer and the static files' privacy (run_worker_first: no file is served as it is)."""
     s, t = get("/")
     if s != 200 or "not advice" not in t or "github.com/sidnetski/land-query" not in t: bad.append(f"GET / {s}")
-    for f in ("/meta.json", "/cells.json", "/idx/0_0.json", "/ids/0.json", "/names/0.json"):
+    for f in ("/meta.json", "/cells.json", "/idx/0_0.json", "/idx/0_0.pack", "/cells/0.pack", "/prov/0.pack", "/ids/0.json", "/names/0.json"):
         if get(f)[0] != 404: bad.append(f"{f} is served")
     if rpc(None, raw=b"{nope")[1].get("error", {}).get("code") != -32700: bad.append("bad JSON")
     if "batches" not in str(rpc([{"jsonrpc": "2.0", "id": 1, "method": "ping"}])[1]): bad.append("batch")

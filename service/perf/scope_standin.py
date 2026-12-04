@@ -1,19 +1,19 @@
 """A 2.47M-parcel stand-in of the service's national results, with the real column schema (from the test fixture
 prepared with areas, ladder and all four join files), synthetic values; districts and regions sized like NZ's.
-usage: scope_standin.py OUT_DIR ORDER(tile|random)"""
+usage: scope_standin.py OUT_DIR ORDER(tile|random) [N] (N parcels, default 2,470,000)"""
 import json, os, shutil, sys, contextlib, io
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import duckdb, numpy as np, pandas as pd
 import test_service as T
 out, order = sys.argv[1], sys.argv[2]
-N = 2_470_000
+N = int(sys.argv[3]) if len(sys.argv) > 3 else 2_470_000
 with contextlib.redirect_stdout(io.StringIO()):
     src = T.ladder_fixture(dict(tsunami=lambda d: T.hazard_dirs(d)[0], liquefaction=lambda d: T.hazard_dirs(d)[1],
                                 conservation=T.conservation_dir, tracks=T.tracks_dir))
 os.makedirs(out, exist_ok=True)
 for f in os.listdir(src):
     if f != "units.parquet": shutil.copy(os.path.join(src, f), out)
-db = duckdb.connect(config=dict(threads=8, memory_limit="6GB"))
+db = duckdb.connect(config=dict(threads=4, memory_limit="2GB"))
 schema = db.execute(f"DESCRIBE SELECT * FROM read_parquet('{src}/units.parquet')").fetchall()
 rng = np.random.default_rng(7)
 # 67 districts, Zipf-like sizes with the largest about 22% (Auckland's share); 16 regions

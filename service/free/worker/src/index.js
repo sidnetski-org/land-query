@@ -19,6 +19,20 @@ async function asset(env, path, text = false) {
   return text ? r.text() : r.json();
 }
 
+// build_cells.py's pack files: a JSON line {member: [offset, length]} (offsets from the byte after it), then the members'
+// bytes. Static assets have no Range reads, so a pack is fetched whole (3 cells: about 1.3 MB at most on 5 Dec's data) once a request,
+// and only the members asked for are decoded: each holds the bytes a file of its own held before packs (17,377 files
+// on 5 Dec, against the free plan's 20,000 a deploy).
+const UTF8 = new TextDecoder();
+async function pack(env, path) {
+  const r = await env.ASSETS.fetch(new Request("https://assets.local/" + path));
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`asset ${path}: ${r.status}`);
+  const buf = new Uint8Array(await r.arrayBuffer()), nl = buf.indexOf(10);
+  if (nl < 0) throw new Error(`asset ${path}: not a pack`);
+  return { buf, at: nl + 1, head: JSON.parse(UTF8.decode(buf.subarray(0, nl))) };
+}
+
 // zlib.crc32, as build_cells.py's name_file
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function crc32(s) { let c = 0xffffffff; for (const b of new TextEncoder().encode(s)) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
@@ -31,9 +45,21 @@ class Service {
     this.noteOnly = meta.note_only;   // {note column: its class column}: returned, never a condition (T-134)
     this.text = new Set(meta.text_columns); this.kinds = meta.column_kinds;
     // fail closed on a meta.json from before these lists (re-review 5 Dec): no rules would mean no limits
-    for (const k of ["not_filterable", "parcel_only", "note_only", "max_read", "grid_m", "text_columns", "column_kinds"])
+    for (const k of ["not_filterable", "parcel_only", "note_only", "max_read", "grid_m", "cell_pack", "idx_block", "prov_files", "text_columns", "column_kinds"])
       if (meta[k] == null) throw new Error(`meta.json lacks ${k}: rebuild it with build_cells.py`);
+    this.packs = new Map();   // this request's packs, each fetched once (a Service serves one request)
   }
+
+  // a pack's member (build_cells.write_pack): its text, or its JSON parsed; null when the pack or the member is missing
+  async _member(path, name, text = false) {
+    if (!this.packs.has(path)) this.packs.set(path, pack(this.env, path));
+    const p = await this.packs.get(path);
+    if (!p || !Object.hasOwn(p.head, name)) return null;
+    const [o, n] = p.head[name], s = UTF8.decode(p.buf.subarray(p.at + o, p.at + o + n));
+    return text ? s : JSON.parse(s);
+  }
+
+  _cellPack(key) { return `cells/${Math.floor(Number(key.slice(1)) / this.meta.cell_pack)}.pack`; }   // build_cells.cell_pack
 
   about() { return this.meta.about; }
 
@@ -122,14 +148,14 @@ class Service {
     if (x1 - x0 > MAX_BBOX_M || y1 - y0 > MAX_BBOX_M) throw new QueryError(`bbox at most ${MAX_BBOX_M / 1000} km across`);
     // far outside New Zealand (NZTM is a few million metres): no parcels, and no endless loop over squares (re-review)
     const far = [x0, y0, x1, y1].some(v => Math.abs(v) > 1e8);
-    // the cells whose parcels' box meets the bbox, from the grid squares it touches (idx/<gx>_<gy>.json: [key,
-    // parcels, xmin, ymin, xmax, ymax] of each cell meeting that square; a few KB each, where one index of every cell
-    // took 14 ms to parse: review finding 1)
-    const G = this.meta.grid_m, tiles = [];
+    // the cells whose parcels' box meets the bbox, from the grid squares it touches (member <gx>_<gy> of pack
+    // idx/<gx // idx_block>_<gy // idx_block>.pack: [key, parcels, xmin, ymin, xmax, ymax] of each cell meeting that
+    // square; only those squares are parsed, where one index of every cell took 14 ms: review finding 1)
+    const G = this.meta.grid_m, B = this.meta.idx_block, tiles = [];
     if (!far) for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++)
-      for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G); gy++) tiles.push(`idx/${gx}_${gy}.json`);
+      for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G); gy++) tiles.push([`idx/${Math.floor(gx / B)}_${Math.floor(gy / B)}.pack`, `${gx}_${gy}`]);
     const seen = new Map();
-    for (const t of await Promise.all(tiles.map(f => asset(this.env, f))))
+    for (const t of await Promise.all(tiles.map(([p, m]) => this._member(p, m))))
       for (const [k, n, a, b, c, d] of t || []) if (c >= x0 && a <= x1 && d >= y0 && b <= y1) seen.set(k, n);
     const keys = [...seen.keys()].sort(), read = [...seen.values()].reduce((a, b) => a + b, 0);
     return this._search(keys, [x0, y0, x1, y1], where, columns, limit, offset, false, read);
@@ -200,7 +226,7 @@ class Service {
     // and any unit_id condition are tested on the prefix; only a parcel that passes has its row parsed (re-review 5 Dec)
     const idConds = conds.filter(k => k.c === "unit_id"), otherConds = conds.filter(k => k.c !== "unit_id");
     const hits = [];
-    for (const text of await Promise.all(keys.map(k => asset(this.env, `cells/${k}.txt`, true)))) {
+    for (const text of await Promise.all(keys.map(k => this._member(this._cellPack(k), k, true)))) {
       if (!text) continue;
       let at = text.indexOf("\n");
       const ix = Object.fromEntries(JSON.parse(text.slice(0, at)).map((c, j) => [c, j]));
@@ -226,7 +252,7 @@ class Service {
   async _envelope(rows, cols, total, offset) {
     const keys = [...new Set(cols.flatMap(c => this.meta.column_meta[c].sources))].sort();
     const blocks = [...new Set(rows.map(r => r.block_id))].sort();
-    const prov = Object.fromEntries(await Promise.all(blocks.map(async b => [b, await asset(this.env, `prov/${b}.json`)])));
+    const prov = Object.fromEntries(await Promise.all(blocks.map(async b => [b, await this._member(`prov/${crc32(String(b)) % this.meta.prov_files}.pack`, b)])));
     const sources = {};
     for (const k of keys) {
       const s = this.meta.sources[k] || {};

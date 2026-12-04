@@ -1,22 +1,28 @@
 """Cut a prepared national index into small static files for the free query Worker (T-26,
 docs/proposals/2026-12-03-free-query-service.md): build_cells.py RESULTS_DIR OUT_DIR.
 
-RESULTS_DIR is prepare_national.py's output (units.parquet, provenance.json, RUN.txt). OUT_DIR gets:
-- cells/<key>.txt: CELL_N parcels each, consecutive along a Hilbert curve through their box centres (about 14,500
-  cells), in write_cell's text format (columns, then a box-and-id prefix and the row's raw stored values a line; the
+RESULTS_DIR is prepare_national.py's output (units.parquet, provenance.json, RUN.txt). OUT_DIR gets pack files (write_pack:
+a JSON line {member: [offset, length]}, then the members' bytes one after another; the Worker reads a pack whole, since
+its static assets have no Range reads, and decodes only the members it needs), so the file count stays far under the
+free plan's 20,000 (17,377 files one a member on 5 Dec; MAX_FILES):
+- cells/<c // CELL_PACK>.pack, members h<c>: CELL_N parcels each, consecutive along a Hilbert curve through their box centres (about 14,500
+  cells), in cell_text's format (columns, then a box-and-id prefix and the row's raw stored values a line; the
   Worker formats values as landquery.py's _value does), rows ordered by unit_id. A quadtree of up to 700 parcels a cell made a 100 m box in central Auckland
   read 1,641 parcels for 30 hits (its cells' parcel boxes stretched to 1.1 km by roads); Hilbert chunks of 150-170
   answered 99-100% of 100-300 m city boxes within the read budget, against 82-95% (sim/chunk_sim.py, review 5 Dec);
-- idx/<gx>_<gy>.json: for each GRID_M square, [key, parcels, xmin, ymin, xmax, ymax] of every cell whose parcels' box
+- idx/<gx // IDX_BLOCK>_<gy // IDX_BLOCK>.pack, members <gx>_<gy>: for each GRID_M square, [key, parcels, xmin, ymin, xmax, ymax] of every cell whose parcels' box
   (the box around its parcels' own boxes, whole metres outward) meets the square: a search reads the squares its bbox
   touches, then only the cells whose parcel box meets the bbox (one index of every cell took 14 ms to parse, over the
   free plan's 10 ms: free-service review 5 Dec, finding 1);
 - ids/<n>.json: unit_id -> cell key, in ID_FILES files by unit_id % ID_FILES;
 - names/<n>.json: appellation -> {"n": parcels with it, "first": [[unit_id, cell key, parcels in that cell], ...] for
   the lowest PARCEL_ROWS ids}, by a stable hash of the appellation (the parcel tool's 20 rows and exact total);
-- area_stats/<n>.json (T-139, when prepared with them): each SA2's jobs and new dwellings, by SA2 code % AREA_STATS_FILES;
+- area_stats/<n>.json (T-139, when prepared with them): each SA2's jobs and new dwellings, by SA2 code % AREA_STATS_FILES
+  (not packed: 32 files of about 90 KB, read one a parcel; packs of 8 would save 28 files and fetch 720 KB);
+- prov/<crc32(block_id) % PROV_FILES>.pack, members <block_id>: each block's provenance (one pack of every block was
+  0.6 MB on the stand-in, fetched whole by every answer; a thirty-second of it is about 20 KB);
 - meta.json: run, the area summary's wording (area_text.py) and the area stats' credits, columns served (public audience only: withheld columns never leave the laptop), counts.
-Checks: under 19,500 files, none over 24 MiB (the free plan's limits), no cell over MAX_CELL_BYTES (CPU), every parcel
+Checks: at most MAX_FILES files, none over 24 MiB (the free plan's limits), no cell over MAX_CELL_BYTES (CPU), every parcel
 in exactly one cell, the bbox columns served (a search needs them), and few small boxes over the read budget
 (density_check: DENSITY_N fixed boxes a size, from the cells' parcel counts and boxes, which no column's bytes change).
 """
@@ -26,7 +32,14 @@ import duckdb
 from landquery import LandQuery, NOT_FILTERABLE, PARCEL_ONLY, NOTE_ONLY
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-CELL_N = 170            # parcels a cell (file count: about 14,500 cells + 800 id/name files + 2,700 idx squares)
+CELL_N = 170            # parcels a cell: about 14,500 cells, in about 4,850 packs of CELL_PACK
+CELL_PACK = 3           # cells a pack, consecutive along the Hilbert curve (a box's cells often share one). The cells
+                        # themselves are unchanged (the refusal counts their parcels): a pack is fetched whole, so a
+                        # box fetches more bytes than it parses: 2 a pack left no room under 8,000 files, 4 fetched
+                        # 2.4 times the bytes of one file a cell at 400 m, 3: 2.0 (stand-in, service/free/REPORT.md)
+IDX_BLOCK = 4           # idx squares a pack side (160 km): about 1,730 squares in a few dozen packs
+MAX_FILES = 8_000       # the build's ceiling (the free plan allows 20,000 a deploy; about 5,800 files on 5 Dec's data)
+PROV_FILES = 32         # prov/ packs, by CRC-32 of the block id
 ID_FILES = 400
 NAME_FILES = 400
 ROOT_SIDE = 4_096_000   # the Hilbert square (2^20 cells of 4 m), from the data's south-west corner rounded down to 1 km
@@ -98,17 +111,69 @@ def density_check(index, uid, cx, cy):
     return line
 
 
-def write_cell(path, cols, rows):
+def cell_text(cols, rows):
     """A cell as text: the column list (JSON) on the first line, then one parcel a line, "xmin ymin xmax ymax unit_id",
     a tab, and its row (JSON). The Worker reads the prefix and parses a row only when the parcel can match: 0.9 ms
     for 1,400 parcels where parsing every row took 4 ms (on the laptop; the free plan allows 10 ms, re-review 5 Dec)."""
     ix = {c: j for j, c in enumerate(cols)}
     b = [ix["bbox_xmin"], ix["bbox_ymin"], ix["bbox_xmax"], ix["bbox_ymax"]]
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(json.dumps(cols, separators=(",", ":"), ensure_ascii=False) + "\n")
-        for r in rows:
-            pre = " ".join(json.dumps(r[j], allow_nan=False) for j in b) + f" {int(r[ix['unit_id']])}"
-            f.write(pre + "\t" + json.dumps(r, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n")
+    out = [json.dumps(cols, separators=(",", ":"), ensure_ascii=False) + "\n"]
+    for r in rows:
+        pre = " ".join(json.dumps(r[j], allow_nan=False) for j in b) + f" {int(r[ix['unit_id']])}"
+        out.append(pre + "\t" + json.dumps(r, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n")
+    return "".join(out)
+
+
+def write_pack(path, members):
+    """A pack file from members [(name, bytes)], in that order: {name: [offset, length]} as one JSON line (offsets from
+    the byte after it), then the members' bytes. The Worker (index.js Service._member) reads the line and decodes only
+    the member it needs: a member's bytes are what a file of its own held before packs (the same answers)."""
+    head, off = {}, 0
+    for name, b in members:
+        if name in head: raise SystemExit(f"{path}: member {name} twice")
+        head[name] = [off, len(b)]; off += len(b)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(json.dumps(head, separators=(",", ":")).encode("ascii") + b"\n")
+        for _, b in members: f.write(b)
+
+
+def read_pack(path):
+    """{name: bytes} of a pack file (tests and tools; the Worker has its own reader)."""
+    data = open(path, "rb").read(); nl = data.index(b"\n"); head = json.loads(data[:nl])
+    return {k: data[nl + 1 + o: nl + 1 + o + n] for k, (o, n) in head.items()}
+
+
+def cell_pack(key):
+    """The pack file of cell key h<c> (index.js cellPack)."""
+    return f"cells/{int(key[1:]) // CELL_PACK}.pack"
+
+
+def prov_pack(block):
+    """The pack file of block_id's provenance (index.js _envelope)."""
+    return f"prov/{zlib.crc32(str(block).encode('utf-8')) % PROV_FILES}.pack"
+
+
+def idx_pack(gx, gy):
+    """The pack file of idx square (gx, gy) (index.js search)."""
+    return f"idx/{gx // IDX_BLOCK}_{gy // IDX_BLOCK}.pack"
+
+
+def cell_order(uid, cx, cy, ox, oy):
+    """The parcels' order along the Hilbert curve through their box centres (4 m grid, from the root square's corner
+    ox, oy), unit_id within a point: cell c is order[c * CELL_N:(c + 1) * CELL_N] (service/perf/free_counts.py too)."""
+    import numpy as np
+    return np.lexsort((uid, hilbert(((cx - ox) / 4).astype(np.int64), ((cy - oy) / 4).astype(np.int64), 20)))
+
+
+def squares(index):
+    """{(gx, gy): [index entries of the cells whose parcel box meets that GRID_M square]}, in index order."""
+    grid = {}
+    for c in index:
+        for gx in range(c[2] // GRID_M, c[4] // GRID_M + 1):
+            for gy in range(c[3] // GRID_M, c[5] // GRID_M + 1):
+                grid.setdefault((gx, gy), []).append(c)
+    return grid
 
 
 def main(results, out):
@@ -130,8 +195,7 @@ def main(results, out):
     # Hilbert order of the box centres (4 m grid), then CELL_N parcels a cell: compact cells everywhere, dense or not
     import numpy as np
     uid, cx, cy = (np.asarray(v) for v in zip(*db.execute("SELECT unit_id, cx, cy FROM u").fetchall()))
-    h = hilbert(((cx - ox) / 4).astype(np.int64), ((cy - oy) / 4).astype(np.int64), 20)
-    order = np.lexsort((uid, h))
+    order = cell_order(uid, cx, cy, ox, oy)
     keys = np.empty(len(uid), dtype=object)
     cells = []
     for c, i0 in enumerate(range(0, len(order), CELL_N)):
@@ -143,10 +207,15 @@ def main(results, out):
 
     for d in ("cells", "ids", "names"): os.makedirs(os.path.join(out, d), exist_ok=True)
     index, ids, names, seen = [], [{} for _ in range(ID_FILES)], [{} for _ in range(NAME_FILES)], 0
+    pack, sizes = [], {}   # the cells of the pack being filled; each cell's bytes
+
+    def write_cells():
+        if pack: write_pack(os.path.join(out, cell_pack(pack[0][0])), pack); pack.clear()
 
     def flush(key, rows, pb):
         nonlocal seen
-        write_cell(os.path.join(out, "cells", key + ".txt"), cols, rows)
+        if pack and cell_pack(pack[0][0]) != cell_pack(key): write_cells()
+        b = cell_text(cols, rows).encode("utf-8"); pack.append((key, b)); sizes[key] = len(b)
         index.append([key, len(rows), math.floor(pb[0]), math.floor(pb[1]), math.ceil(pb[2]), math.ceil(pb[3])])
         for r in rows:
             u_, app = int(r[0]), r[1]
@@ -166,20 +235,18 @@ def main(results, out):
             rows.append(list(r[:-5]))
             pb = [min(pb[0], r[-5]), min(pb[1], r[-4]), max(pb[2], r[-3]), max(pb[3], r[-2])]
     if key is not None: flush(key, rows, pb)
+    write_cells()
     if seen != n_all or len(index) != len(cells): raise SystemExit(f"cells hold {seen} parcels, the index {n_all}")
     for i, m in enumerate(ids):
         json.dump(m, open(os.path.join(out, "ids", f"{i}.json"), "w"), separators=(",", ":"))
     for i, m in enumerate(names):
         json.dump({a: {"n": len(v), "first": [list(x) for x in sorted(v)[:PARCEL_ROWS]]} for a, v in m.items()},
                   open(os.path.join(out, "names", f"{i}.json"), "w"), separators=(",", ":"), ensure_ascii=False)
-    grid = {}
-    for c in index:
-        for gx in range(c[2] // GRID_M, c[4] // GRID_M + 1):
-            for gy in range(c[3] // GRID_M, c[5] // GRID_M + 1):
-                grid.setdefault((gx, gy), []).append(c)
-    os.makedirs(os.path.join(out, "idx"), exist_ok=True)
-    for (gx, gy), cs in grid.items():
-        json.dump(cs, open(os.path.join(out, "idx", f"{gx}_{gy}.json"), "w"), separators=(",", ":"))
+    grid = squares(index)
+    packs = {}
+    for (gx, gy), cs in sorted(grid.items()):
+        packs.setdefault(idx_pack(gx, gy), []).append((f"{gx}_{gy}", json.dumps(cs, separators=(",", ":")).encode("ascii")))
+    for p, members in packs.items(): write_pack(os.path.join(out, p), members)
     db.execute("ALTER TABLE uc RENAME TO u")
     text_columns = [c for c in cols if lq.column_kinds[c] == "text"]
     column_kinds = {c: lq.column_kinds[c] for c in cols}   # the same rule as landquery.py's (its DESCRIBE)
@@ -194,13 +261,16 @@ def main(results, out):
         srcs[k] = dict(dataset=s_.get("dataset"), url=pv.get("url") if pv else None, licence=s_.get("licence"),
                        licence_status=s_.get("licence_status"), fit=s_.get("fit"), has_prov=bool(pv))
     blocks = sorted({r[0] for r in db.execute("SELECT DISTINCT block_id FROM u").fetchall()})
-    os.makedirs(os.path.join(out, "prov"), exist_ok=True)
+    prov = []
     for b in blocks:
         pb = {}
         for k in srcs:
             pv = lq.prov.get({"lakes": "lakes_rivers", "rivers": "lakes_rivers"}.get(k, k), {})
             if pv: pb[k] = pv.get("by_block", {}).get(b)
-        json.dump(pb, open(os.path.join(out, "prov", f"{b}.json"), "w"), separators=(",", ":"), default=str)
+        prov.append((b, json.dumps(pb, separators=(",", ":"), default=str).encode("ascii")))
+    packs_p = {}
+    for b, raw in prov: packs_p.setdefault(prov_pack(b), []).append((b, raw))
+    for p, members in sorted(packs_p.items()): write_pack(os.path.join(out, p), members)
     from server_text import instructions
     import area_text   # the parcel answer's area summary (T-132): its wording, so the Worker has no copy of its own
     # T-139: each SA2's jobs and new dwellings (prepare_national.py's area_stats.json), cut into AREA_STATS_FILES files
@@ -216,19 +286,18 @@ def main(results, out):
     json.dump({"run": lq.run, "all_columns": lq.all_columns, "columns": lq.columns, "withheld": lq.withheld, "why": {c: lq._why(c) for c in lq.withheld},
                "about": about, "column_meta": col_meta, "sources": srcs, "instructions": instructions(lq), "area": area_text.meta(), "area_stats": area_stats,
                "parcels": n_all, "cells": len(index), "cell_n": CELL_N, "id_files": ID_FILES, "name_files": NAME_FILES,
-               "grid_m": GRID_M, "max_read": MAX_READ, "not_filterable": sorted(NOT_FILTERABLE), "parcel_only": sorted(PARCEL_ONLY), "note_only": NOTE_ONLY,
+               "grid_m": GRID_M, "cell_pack": CELL_PACK, "idx_block": IDX_BLOCK, "prov_files": PROV_FILES, "max_read": MAX_READ, "not_filterable": sorted(NOT_FILTERABLE), "parcel_only": sorted(PARCEL_ONLY), "note_only": NOTE_ONLY,
                "text_columns": text_columns, "column_kinds": column_kinds},
               open(os.path.join(out, "meta.json"), "w"), indent=1, default=str, ensure_ascii=False)
 
     files = [os.path.join(dp, f) for dp, _, fs in os.walk(out) for f in fs]
     big = [f for f in files if os.path.getsize(f) > 24 * 2**20]
-    if len(files) >= 19_500 or big: raise SystemExit(f"over the free plan's limits: {len(files)} files, too big: {big[:3]}")
-    sizes = {c[0]: os.path.getsize(os.path.join(out, "cells", c[0] + ".txt")) for c in index}
+    if len(files) > MAX_FILES or big: raise SystemExit(f"over the build's limits ({MAX_FILES} files, 24 MiB a file; the free plan's: 20,000, 25 MiB): {len(files)} files, too big: {big[:3]}")
     fat = [k for k, b in sizes.items() if b > MAX_CELL_BYTES]
     if fat: raise SystemExit(f"cells over {MAX_CELL_BYTES} bytes (too slow to read on the free plan): {fat[:5]}")
     print(density_check(index, uid, cx, cy))
-    print(f"{n_all} parcels in {len(index)} cells; {len(files)} files ({len(grid)} index squares); largest cell "
-          f"{max(sizes.values()) / 2**20:.2f} MiB")
+    print(f"{n_all} parcels in {len(index)} cells; {len(files)} files ({len(grid)} index squares in {len(packs)} packs); largest cell "
+          f"{max(sizes.values()) / 2**20:.2f} MiB; largest file {max(os.path.getsize(f) for f in files) / 2**20:.2f} MiB")
 
 
 if __name__ == "__main__":
