@@ -23,7 +23,7 @@ MAX_IN_VALUES = 1000         # across all `in` conditions
 NOT_FILTERABLE = {"nzdep_decile", "mb2023"}
 # ... and not in a search's rows either: a page of rows in a small box is the same list, filtered by the caller; and a
 # meshblock has one decile, so its code is a decile too (free-service review 5 Dec, finding 4). `parcel` shows them.
-PARCEL_ONLY = {"nzdep_decile"}
+PARCEL_ONLY = {"nzdep_decile", "mb2023"}   # mb2023 too: joined to NZDep's meshblock table it is the decile (re-review 5 Dec)
 MAX_OFFSET = 100_000
 MAX_BBOX_M = 20_000          # a box at most 20 km across (T-59: promised, now enforced)
 WIDE_COLUMNS = 20            # asking for more columns than this counts as asking for all of them
@@ -34,6 +34,14 @@ SAFE_CLASS = re.compile(r"^[\w\s\-.,'():/āēīōūĀĒĪŌŪ]+$")
 
 class QueryError(ValueError):
     pass
+
+
+def _kind(v):
+    """The kind of a condition's value, as a column's kind: text, number or boolean (anything else: other)."""
+    if isinstance(v, bool): return "boolean"
+    if isinstance(v, (int, float)): return "number"
+    if isinstance(v, str): return "text"
+    return "other"
 
 
 class LandQuery:
@@ -48,6 +56,8 @@ class LandQuery:
         desc = self.db.execute("DESCRIBE units").fetchall()
         self.all_columns = [r[0] for r in desc]
         self.text_columns = [r[0] for r in desc if r[1] == "VARCHAR"]   # `contains` is for these (free-service review, 5 Dec)
+        # a condition's value must be of its column's kind: DuckDB would read '5' as 5, the free Worker cannot (re-review)
+        self.column_kinds = {r[0]: "text" if r[1] == "VARCHAR" else "boolean" if r[1] == "BOOLEAN" else "number" for r in desc}
         p = os.path.join(results_dir, "provenance.json")
         self.prov = json.load(open(p)) if os.path.exists(p) else {}
         # the national index (prepare_national.py) has its own sources and columns; otherwise the council's (T-102)
@@ -247,6 +257,10 @@ class LandQuery:
         if isinstance(v, (dict, list)) and op not in ("in", "has_class"): raise QueryError(f"op {op!r} takes a single value")
         if v is None and op not in ("is_null", "not_null"): raise QueryError(f"op {op!r} needs a value; for empty values use is_null or not_null")
         if isinstance(v, float) and not math.isfinite(v): raise QueryError("values must be finite numbers")
+        if op in OPS or op == "in":
+            k = self.column_kinds.get(c)
+            for w in (v if op == "in" and isinstance(v, list) else [v]):
+                if w is not None and k is not None and _kind(w) != k: raise QueryError(f"{c} holds {k} values: compare it with {k}, not {_kind(w)}")
         if c not in self.all_columns: raise QueryError(f"unknown column {c!r}")
         if c in self.withheld: raise QueryError(f"{c} is withheld in public mode, so it cannot be filtered on ({self._why(c)})")
         if c in NOT_FILTERABLE: raise QueryError(f"{c} is shown with each parcel but cannot be a search condition: it describes the neighbourhood, and searching by it would list addresses by deprivation")

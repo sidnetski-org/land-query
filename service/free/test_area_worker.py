@@ -25,7 +25,7 @@ def assets(with_area=True):
     meta = {"run": "test", "all_columns": COLS, "columns": COLS, "withheld": [], "why": {}, "about": {"run": "test"},
             "column_meta": cm, "sources": {k: {"dataset": k, "licence": "✅ CC BY 4.0", "has_prov": True} for k in ("parcels", "meshblocks", "nzdep")},
             "id_files": 1, "name_files": 1, "grid_m": 20000, "max_read": 1500,
-            "not_filterable": sorted(landquery.NOT_FILTERABLE), "parcel_only": sorted(landquery.PARCEL_ONLY), "text_columns": []}
+            "not_filterable": sorted(landquery.NOT_FILTERABLE), "parcel_only": sorted(landquery.PARCEL_ONLY), "text_columns": [], "column_kinds": {}}
     if with_area: meta["area"] = area_text.meta()
     json.dump(meta, open(os.path.join(d, "meta.json"), "w"), ensure_ascii=False)
     return d

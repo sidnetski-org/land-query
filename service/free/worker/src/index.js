@@ -28,7 +28,10 @@ class Service {
     this.env = env; this.meta = meta; this.served = new Set(meta.columns); this.withheld = new Set(meta.withheld); this.all = new Set(meta.all_columns);
     // service/landquery.py's lists, written into meta.json by build_cells.py (review finding 4: one list, not a copy)
     this.notFilterable = new Set(meta.not_filterable); this.parcelOnly = new Set(meta.parcel_only); this.maxRead = meta.max_read;
-    this.text = new Set(meta.text_columns);
+    this.text = new Set(meta.text_columns); this.kinds = meta.column_kinds;
+    // fail closed on a meta.json from before these lists (re-review 5 Dec): no rules would mean no limits
+    for (const k of ["not_filterable", "parcel_only", "max_read", "grid_m", "text_columns", "column_kinds"])
+      if (meta[k] == null) throw new Error(`meta.json lacks ${k}: rebuild it with build_cells.py`);
   }
 
   about() { return this.meta.about; }
@@ -102,11 +105,13 @@ class Service {
     const [x0, y0, x1, y1] = bbox;
     if (!bbox.every(Number.isFinite) || x1 < x0 || y1 < y0) throw new QueryError("bbox must be finite, with xmin <= xmax and ymin <= ymax");
     if (x1 - x0 > MAX_BBOX_M || y1 - y0 > MAX_BBOX_M) throw new QueryError(`bbox at most ${MAX_BBOX_M / 1000} km across`);
+    // far outside New Zealand (NZTM is a few million metres): no parcels, and no endless loop over squares (re-review)
+    const far = [x0, y0, x1, y1].some(v => Math.abs(v) > 1e8);
     // the cells whose parcels' box meets the bbox, from the grid squares it touches (idx/<gx>_<gy>.json: [key,
     // parcels, xmin, ymin, xmax, ymax] of each cell meeting that square; a few KB each, where one index of every cell
     // took 14 ms to parse: review finding 1)
     const G = this.meta.grid_m, tiles = [];
-    for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++)
+    if (!far) for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++)
       for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G); gy++) tiles.push(`idx/${gx}_${gy}.json`);
     const seen = new Map();
     for (const t of await Promise.all(tiles.map(f => asset(this.env, f))))
@@ -136,6 +141,11 @@ class Service {
     if (v !== null && typeof v === "object" && op !== "in") throw new QueryError(`op '${op}' takes a single value`);
     if (v == null && !["is_null", "not_null"].includes(op)) throw new QueryError(`op '${op}' needs a value; for empty values use is_null or not_null`);
     if (typeof v === "number" && !Number.isFinite(v)) throw new QueryError("values must be finite numbers");
+    if (OPS.has(op) || op === "in") {   // as landquery.py: a value of another kind is refused, never silently unmatched
+      const k = Object.hasOwn(this.kinds, c) ? this.kinds[c] : null;
+      for (const w of op === "in" && Array.isArray(v) ? v : [v])
+        if (w != null && k != null && kindOf(w) !== k) throw new QueryError(`${c} holds ${k} values: compare it with ${k}, not ${kindOf(w)}`);
+    }
     if (!this.all.has(c)) throw new QueryError(`unknown column ${pyStr(c)}`);
     if (this.withheld.has(c)) throw new QueryError(`${c} is withheld in public mode, so it cannot be filtered on (${this.meta.why[c]})`);
     if (this.notFilterable.has(c)) throw new QueryError(`${c} is shown with each parcel but cannot be a search condition: it describes the neighbourhood, and searching by it would list addresses by deprivation`);
@@ -205,6 +215,8 @@ class Service {
 }
 
 // service/area_text.py's area_summary, with its wording from meta.json (build_cells.py)
+function kindOf(v) { return typeof v === "boolean" ? "boolean" : typeof v === "number" ? "number" : typeof v === "string" ? "text" : "other"; }
+
 // Python's repr of a string and a list of strings, for messages the same as landquery.py's
 function pyStr(s) { s = String(s); return s.includes("'") && !s.includes('"') ? `"${s}"` : `'${s.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`; }
 function pyList(a) { return `[${a.map(pyStr).join(", ")}]`; }
@@ -321,7 +333,7 @@ export default {
 async function handle(req, env) {
   const url = new URL(req.url);
   if (url.pathname === "/health") return new Response("ok");
-  if (url.pathname === "/" && req.method === "GET") return new Response(HOME, { headers: { "content-type": "text/plain; charset=utf-8" } });
+  if (url.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) return new Response(HOME, { headers: { "content-type": "text/plain; charset=utf-8" } });
   if (url.pathname !== "/mcp") return new Response("land-query: MCP at /mcp\n", { status: 404 });
   if (req.method === "GET" && !(req.headers.get("accept") || "").includes("text/event-stream"))   // a browser: what this is
     return new Response(HOME, { headers: { "content-type": "text/plain; charset=utf-8" } });

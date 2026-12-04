@@ -107,7 +107,7 @@ Verdict: not ready to deploy. Fix 1 (measure CPU), 2, 3, 5, 8 and 9 first, and t
 
 ## Outcomes (Sid, written on Opus, 5 Dec)
 
-- **1 CPU:** `cells.json` (1.5 MB, 14 ms to parse on the laptop) replaced by `idx/` squares of 20 km (2,671 files, largest 33 KB). A request reads cells holding at most 1,500 parcels (`max_read`), so it no longer reads up to 8 × 700. Cells over 1 MiB stop the build. Still to do: measure on Cloudflare with `wrangler tail`.
+- **1 CPU:** `cells.json` (1.5 MB, 14 ms to parse on the laptop) replaced by `idx/` squares (20 km at first: 2,671 files, largest 33 KB; 40 km once the cells changed, below). A request reads cells holding at most 1,500 parcels (`max_read`), so it no longer reads up to 8 × 700. Cells over 1 MiB stop the build. Still to do: measure on Cloudflare with `wrangler tail`.
 - **2 Shared daily quota:** not fixed yet. Before the service is announced, it moves to `landquery.sidnetski.com/mcp` behind a rate-limiting rule, with `workers_dev = false`. That needs a Cloudflare token with WAF rights (dashboard, owner present). Until then it is not announced or linked anywhere.
 - **3 Prototype names as ops:** ops are a `Map`. Tested (constructor, `__proto__`, hasOwnProperty).
 - **4 Decile:** `mb2023` is not a search condition either. A search no longer returns `nzdep_decile`; only `parcel` shows it. Both lists live in landquery.py (`NOT_FILTERABLE`, `PARCEL_ONLY`) and reach the Worker through meta.json, the same as the owner's pending morning question, option a (reversible). SA2 stays filterable, because an SA2 holds many deciles.
@@ -121,3 +121,123 @@ Verdict: not ready to deploy. Fix 1 (measure CPU), 2, 3, 5, 8 and 9 first, and t
   - These are fixed: the false truncation note (rewritten), appellations spread over many cells (names files hold the exact total and the first 20 ids with their cells; cut-short answers say so and never show a later parcel in a missing one's place), uncaught errors (JSON-RPC error, never Cloudflare's page), `op: null`, `contains` on numbers (refused in both, text columns only), dead code and stale wording, the per-cell size check, the bbox-columns check.
   - Also fixed in deploy.sh: the build is made beside the live files and swapped only after the local test passes, the dev server is stopped with `exec`, the port is checked first, a clean tree is required, and the account is pinned.
   - The workers.dev subdomain is the one seal-relay already uses, so nothing new is revealed.
+
+## Re-review of the fixes (Fable 5.2, 5 Dec 02:33)
+
+Reading is finished; nothing was run, so every finding below is from the code alone. The fixes to the appellation cut-short logic, the idx squares (including negative coordinates and boxes on square edges) and the body reader are sound, but there is one new bug and several gaps.
+
+### High
+
+**1. CPU is still unmeasured, and the budget is thin** — `build_cells.py:30`, `index.js:172`, `index.js:270`
+- 1,500 parcels at about 1 KB a row is about 1.5 MB, or 6 ms to parse by the author's own laptop figure.
+- The answer is then serialised twice (`JSON.stringify(out)` plus `structuredContent`), which for 100 rows of all columns is roughly 0.5 MB more.
+- Failure: searches near the budget return Cloudflare error 1102, and the local test cannot see it because `wrangler dev` has no CPU limit.
+- Fix: measure with `wrangler tail` on a deploy before relying on 1,500, and lower `MAX_READ` to fit.
+
+**2. The shared daily quota is still open** — `wrangler.toml:10`
+- `workers_dev = true` with no rate limit, as the outcomes admit.
+- Failure: one crawler uses the account's daily requests and takes seal-relay down with it.
+- Fix: as planned (custom domain, rate rule, `workers_dev = false`) before any link or announcement.
+
+### Medium
+
+**3. New: a huge coordinate loops forever** — `index.js:109-110`
+- `bbox: [2e20, 0, 2e20, 0]` passes every check (finite, zero width).
+- `gx` is then above 2^53, so `gx++` changes nothing and the loop pushes tile names until the CPU or memory limit.
+- Failure: error 1102 on Cloudflare, and a hung or out-of-memory dev server locally; Python returns an empty answer.
+- Fix: compute the four square numbers once and return no cells when any coordinate is outside a sane range (say |v| > 1e8), plus a regression test.
+
+**4. The decile can still be listed through search via `mb2023`** — `landquery.py:26`, `index.js:120`
+- `PARCEL_ONLY` holds only `nzdep_decile`, so `mb2023` is in a search's default rows and can be asked for with `columns: ["mb2023"]`.
+- The comment at `landquery.py:24-25` itself says a meshblock code is a decile.
+- Failure: 500 parcels a call with meshblock codes, joined to the public NZDep2023 meshblock table, is the list the rule is meant to prevent.
+- Fix: add `mb2023` to `PARCEL_ONLY`, with a test in both suites.
+- Remaining by design: search gives ids and `parcel` gives the decile one id at a time, so only the rate limit (finding 2) slows enumeration.
+- I found no other route: the filter check runs before every op (`index.js:141`), and `area` is added only in `parcel`.
+
+**5. Type mismatches silently return nothing** — `index.js:143`, `:148`, `:221`
+- `{"column":"unit_id","op":"=","value":"123"}` gives total 0 here. DuckDB should cast the text and find the parcel, or return an error if it cannot (not run).
+- Failure: a client that sends numbers as text gets a confident "no parcels".
+- Fix: refuse with a QueryError when the value's type does not match the column (`meta.text_columns` already tells text from number), and add a test.
+
+**6. The "too many parcels" refusal can be permanent for a spot** — `index.js:113`, `:172`
+- The budget counts every cell whose parcel box meets the bbox, and one long parcel (a river or rail corridor) stretches its cell's box widely.
+- Failure: a 100 m box where three 700-parcel cells overlap, or any box touching a stacked-title cell over 1,500, is refused however small it gets, while the message says "use a smaller bbox".
+- `test_free.py:121` skips these and tolerates up to half the boxes, so the rate is invisible.
+- Fix: print the refused share in the test, fail above a set rate, and have the build report how much area is unreachable.
+
+**7. Possible subrequest limit** — `index.js:112`, `:174`, `:194`
+- A rural 20 km box can meet dozens of small cells, plus 4 idx files and one prov file per block.
+- If asset-binding fetches count toward the free plan's 50 subrequests (I have not confirmed this), the request fails with the generic error, and only on Cloudflare.
+- Fix: check the limit, and refuse above a fixed cell count with a clear message.
+
+**8. deploy.sh loses the previous files on most failure paths** — `deploy.sh:18`, `:33`, `:36`
+- `cleanup` deletes `public.prev` on every exit; only the failed-local-test branch restores it.
+- Failure paths:
+  - Ctrl-C or SIGTERM during the test leaves untested files in `public/` with the old ones gone.
+  - A failed `wrangler deploy` leaves `public/` no longer matching what is live.
+  - A failed live check (exit 2) leaves the broken version live, with no rollback and no old files.
+- Fix:
+  - Restore `public.prev` in the trap unless a "deployed and verified" flag is set.
+  - Run `wrangler rollback` when the live check fails.
+  - At start, restore a leftover `public.prev` instead of deleting it (`:21`).
+
+**9. The live check is optional** — `deploy.sh:35`
+- Without `LIVE_URL` the script prints "deployed" unchecked, which is the earlier finding 9 again.
+- Fix: default it to the Worker's URL, or refuse to run without it.
+
+### Low
+
+- **Clean-tree check misses a file** — `deploy.sh:13`: it names `service/server_text.py`, but the file is `service/free/server_text.py`, so uncommitted instruction text can ship. Untracked files and `test_free.py` are not checked either. Fix: correct the path and add `service/free`.
+- **Fails open on an old meta.json** — `index.js:30`: missing `not_filterable`, `parcel_only` or `max_read` gives empty sets and no budget. Fix: throw if any is missing.
+- **`has_class` message** — `index.js:157`: the refusal lists `has_class` as an op to use. Fix: drop it from the list in both services for the national index.
+- **Small differences from landquery.py:**
+  - `columns: ""` or `0` and `where: {}` are refused here and read as empty in Python (`index.js:121`, `:163`).
+  - `appellation: []` gives an empty answer here and an error in Python (`index.js:53`).
+  - The bbox is checked before `columns` here, after in Python.
+  - `op` in the "takes a single value" message is not quoted Python's way (`index.js:136`).
+- **GET** — `index.js:324-328`: `HEAD /` returns 404, and GET `/mcp` without the event-stream header returns 200 text where the MCP spec expects 405. Fix: answer HEAD, or note the choice.
+- **Tests:**
+  - "Māori Freehold Land" proves CRC parity only if it exists in the data (`test_free.py:104`). Fix: assert its total is above 0.
+  - There is no explicit test for a box on a 20 km line, negative coordinates or finding 3.
+  - `ok_box` is undefined when no box is compared (`:134`).
+  - The chunked test may hit a broken pipe if the server answers early (`:42-46`).
+- **No lock** — `deploy.sh`: two runs can overlap. Fix: `flock`.
+
+### Checked and sound
+
+- **Appellation cut-short** (`index.js:72-84`): ids are read in order, the `unit_id < cutoff` condition stops a later parcel filling a gap, and the total is exact.
+- **Idx squares**: build and Worker both use floor division, so negative coordinates and boxes on square edges always share a square; a box touches at most 4.
+- **Body reader**: byte-counted, cancels at 64 KiB, and handles a missing body.
+- **Errors**: `meta()` failures become JSON-RPC errors; ops are a `Map`; `in` uses a `Set`.
+- **`_columns`**: messages and row caps match Python for lists.
+
+Verdict: not ready to announce — fix 3, 4, 5, 8 and 9, measure CPU (1) and settle the quota (2) first; the rest can follow.
+
+### Outcomes of the re-review (Sid, written on Opus, 5 Dec)
+
+- **1 CPU, measured:** deployed unannounced to workers.dev and measured with `wrangler tail`.
+  - Searches took 0 to 3 ms. "Crown Land" (reading about 1,500 parcels) took 8 ms and a parcel by id took 3 ms.
+  - `MAX_READ` is lowered to 1,400 for margin.
+  - The measurement also showed finding 6 at its worst: a 100 m box in central Auckland was refused (1,641 parcels read for 30 hits), because roads stretched the quadtree cells' parcel boxes to about 1.1 km.
+- **6 Over-reading:** index squares are now 40 km (20 km squares made 6,663 files with the new cells, over the limit), and cells are 170 parcels each, consecutive along a Hilbert curve through the box centres; the quadtree is gone.
+  - Simulated on the real index (`sim/chunk_sim.py`, 400 points within 1.5 km of five city centres), 100 m boxes go from 95% to 100% within budget and 300 m boxes from 82% to about 97%.
+  - Grouping by parcel size class was tried and made things worse.
+  - test_free now prints the refused share and fails above a fifth.
+- **2 Quota:** unchanged; the service stays unannounced until the route and the rate-limiting rule exist.
+  - Also found: Cloudflare refuses Python-urllib's default user agent on workers.dev (error 1010), while node, undici, httpx, axios and curl pass. Check this on the custom domain, where the zone's settings decide.
+- **3 Huge coordinates:** a bbox with any value beyond 1e8 m reads no squares (an empty answer, as in Python). Tested.
+- **4 `mb2023`:** now in `PARCEL_ONLY` as well, so a search neither returns it nor filters by it. Tested in both suites.
+- **5 Kinds:** both services refuse a value whose kind (text, number, true/false) differs from its column's, in `in` too. Python used to cast '7' to 7. Tested in both suites.
+- **7 Subrequests:** asset reads through the ASSETS binding are not outgoing subrequests as far as I know (unconfirmed). The live rural 20 km box worked.
+- **8, 9 deploy.sh:**
+  - Every failure restores the previous files.
+  - A failed live check runs `wrangler rollback`, and the live check always runs (default URL).
+  - A leftover `public.prev` from an earlier cut-short run is restored first.
+  - Concurrent runs are locked out with flock.
+  - The clean-tree check covers all of `service/free` and untracked files.
+- **Low:**
+  - meta.json without the new lists fails closed; HEAD `/` answers.
+  - The test asserts the macron appellation exists and that `ok_box` is set, tolerates an early 413 on the chunked body, and covers negative coordinates, a point on a square's corner and far boxes.
+  - `has_class` stays in the message as in Python (no change).
+  - GET `/mcp` without the event-stream header returns the notice: a deliberate choice for browsers, since MCP clients ask for the stream.

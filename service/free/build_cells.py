@@ -2,9 +2,11 @@
 docs/proposals/2026-12-03-free-query-service.md): build_cells.py RESULTS_DIR OUT_DIR.
 
 RESULTS_DIR is prepare_national.py's output (units.parquet, provenance.json, RUN.txt). OUT_DIR gets:
-- cells/<key>.json: parcels whose box centre falls in a quadtree cell, split until a cell holds at most CELL_MAX
-  parcels (700: about 10,000 cells, each under ~700 KB, so the files fit the free plan's 20,000); {"cols": [...], "rows": [[...], ...]} with raw stored values (the Worker formats them as
-  service/landquery.py's _value does), rows ordered by unit_id;
+- cells/<key>.json: CELL_N parcels each, consecutive along a Hilbert curve through their box centres (about 14,500
+  cells); {"cols": [...], "rows": [[...], ...]} with raw stored values (the Worker formats them as landquery.py's
+  _value does), rows ordered by unit_id. A quadtree of up to 700 parcels a cell made a 100 m box in central Auckland
+  read 1,641 parcels for 30 hits (its cells' parcel boxes stretched to 1.1 km by roads); Hilbert chunks of 150-170
+  answered 99-100% of 100-300 m city boxes within the read budget, against 82-95% (sim/chunk_sim.py, review 5 Dec);
 - idx/<gx>_<gy>.json: for each GRID_M square, [key, parcels, xmin, ymin, xmax, ymax] of every cell whose parcels' box
   (the box around its parcels' own boxes, whole metres outward) meets the square: a search reads the squares its bbox
   touches, then only the cells whose parcel box meets the bbox (one index of every cell took 14 ms to parse, over the
@@ -22,18 +24,32 @@ import duckdb
 from landquery import LandQuery, NOT_FILTERABLE, PARCEL_ONLY
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-CELL_MAX = 700
-ID_FILES = 1000
-NAME_FILES = 1000
-ROOT_SIDE = 4_096_000   # the root square: this side, from the data's south-west corner rounded down to 1 km
-GRID_M = 20_000         # the idx/ squares: a bbox (at most 20 km) touches at most 4
-MAX_READ = 1500         # parcels a request may read: the Worker's CPU (about 4 ms a MB of cells on the laptop)
+CELL_N = 170            # parcels a cell (file count: about 14,500 cells + 800 id/name files + 2,700 idx squares)
+ID_FILES = 400
+NAME_FILES = 400
+ROOT_SIDE = 4_096_000   # the Hilbert square (2^20 cells of 4 m), from the data's south-west corner rounded down to 1 km
+GRID_M = 40_000         # the idx/ squares: a bbox (at most 20 km) touches at most 4; 20 km squares made 6,663 files
+MAX_READ = 1400         # parcels a request may read: 1,500 measured 8 ms of CPU on Cloudflare (10 ms allowed), 5 Dec
 MAX_CELL_BYTES = 1 << 20
 PARCEL_ROWS = 20        # the parcel tool's rows (landquery.py's parcel: limit=20)
 
 
 def name_file(appellation):
     return zlib.crc32(appellation.encode("utf-8")) % NAME_FILES   # the Worker uses the same CRC-32
+
+
+def hilbert(x, y, order):
+    """The Hilbert curve index of each integer point (x, y) in a 2^order square (vectorised)."""
+    import numpy as np
+    x, y, d, s = x.copy(), y.copy(), np.zeros(len(x), dtype=np.int64), 1 << (order - 1)
+    while s > 0:
+        rx, ry = ((x & s) > 0).astype(np.int64), ((y & s) > 0).astype(np.int64)
+        d += s * s * ((3 * rx) ^ ry)
+        m = ry == 0; flip = m & (rx == 1)
+        x[flip] = s - 1 - x[flip]; y[flip] = s - 1 - y[flip]
+        t = x[m].copy(); x[m] = y[m]; y[m] = t
+        s >>= 1
+    return d
 
 
 def main(results, out):
@@ -51,22 +67,16 @@ def main(results, out):
     mnx, mny, mxx, mxy = db.execute("SELECT min(cx), min(cy), max(cx), max(cy) FROM u").fetchone()
     ox, oy = mnx // 1000 * 1000, mny // 1000 * 1000
     if mxx >= ox + ROOT_SIDE or mxy >= oy + ROOT_SIDE: raise SystemExit("parcels outside the root square: widen ROOT_SIDE")
-    ROOT = (ox, oy, ox + ROOT_SIDE, oy + ROOT_SIDE)
 
-    # quadtree over the box centres, in memory (numpy): split any square holding more than CELL_MAX parcels
+    # Hilbert order of the box centres (4 m grid), then CELL_N parcels a cell: compact cells everywhere, dense or not
     import numpy as np
     uid, cx, cy = (np.asarray(v) for v in zip(*db.execute("SELECT unit_id, cx, cy FROM u").fetchall()))
+    h = hilbert(((cx - ox) / 4).astype(np.int64), ((cy - oy) / 4).astype(np.int64), 20)
+    order = np.lexsort((uid, h))
     keys = np.empty(len(uid), dtype=object)
-    cells, todo = [], [("r", ROOT, np.arange(len(uid)))]
-    while todo:
-        key, (x0, y0, x1, y1), ix = todo.pop()
-        if len(ix) == 0: continue
-        if len(ix) <= CELL_MAX or x1 - x0 <= 50:   # 50 m squares stop splitting (stacked unit titles share one centre)
-            keys[ix] = key; cells.append((key, (x0, y0, x1, y1), len(ix))); continue
-        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
-        e, n_ = cx[ix] >= mx, cy[ix] >= my
-        todo += [(key + "0", (x0, y0, mx, my), ix[~e & ~n_]), (key + "1", (mx, y0, x1, my), ix[e & ~n_]),
-                 (key + "2", (x0, my, mx, y1), ix[~e & n_]), (key + "3", (mx, my, x1, y1), ix[e & n_])]
+    cells = []
+    for c, i0 in enumerate(range(0, len(order), CELL_N)):
+        key = f"h{c:05d}"; keys[order[i0:i0 + CELL_N]] = key; cells.append(key)
     import pandas as pd
     db.register("cellmap", pd.DataFrame({"uid": uid, "cell": keys.astype(str)}))
     db.execute("CREATE TABLE uc AS SELECT u.*, m.cell FROM u JOIN cellmap m ON u.unit_id = m.uid")
@@ -113,7 +123,8 @@ def main(results, out):
     for (gx, gy), cs in grid.items():
         json.dump(cs, open(os.path.join(out, "idx", f"{gx}_{gy}.json"), "w"), separators=(",", ":"))
     db.execute("ALTER TABLE uc RENAME TO u")
-    text_columns = [r[0] for r in db.execute("DESCRIBE u").fetchall() if r[1] == "VARCHAR" and r[0] in cols]
+    text_columns = [c for c in cols if lq.column_kinds[c] == "text"]
+    column_kinds = {c: lq.column_kinds[c] for c in cols}   # the same rule as landquery.py's (its DESCRIBE)
 
     # what the Worker answers without reading cells: about, column descriptions, sources; provenance split by tile
     about = lq.about()
@@ -136,9 +147,9 @@ def main(results, out):
     import area_text   # the parcel answer's area summary (T-132): its wording, so the Worker has no copy of its own
     json.dump({"run": lq.run, "all_columns": lq.all_columns, "columns": lq.columns, "withheld": lq.withheld, "why": {c: lq._why(c) for c in lq.withheld},
                "about": about, "column_meta": col_meta, "sources": srcs, "instructions": instructions(lq), "area": area_text.meta(),
-               "parcels": n_all, "cells": len(index), "cell_max": CELL_MAX, "id_files": ID_FILES, "name_files": NAME_FILES,
+               "parcels": n_all, "cells": len(index), "cell_n": CELL_N, "id_files": ID_FILES, "name_files": NAME_FILES,
                "grid_m": GRID_M, "max_read": MAX_READ, "not_filterable": sorted(NOT_FILTERABLE), "parcel_only": sorted(PARCEL_ONLY),
-               "text_columns": text_columns},
+               "text_columns": text_columns, "column_kinds": column_kinds},
               open(os.path.join(out, "meta.json"), "w"), indent=1, default=str, ensure_ascii=False)
 
     files = [os.path.join(dp, f) for dp, _, fs in os.walk(out) for f in fs]

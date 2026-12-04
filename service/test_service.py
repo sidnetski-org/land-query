@@ -461,6 +461,20 @@ def test_a_search_neither_returns_the_decile_nor_filters_by_meshblock():
     assert lq.search(where=[dict(column="sa2_name", op="=", value="Testvale North")])["total"] == 1   # SA2: many deciles, fine
 
 
+def test_a_condition_value_of_another_kind_is_refused():
+    """Re-review 5 Dec: DuckDB read '7' as 7 where the free Worker found nothing; both now refuse it, in `in` too."""
+    try: out = national_fixture(AREA_ROWS)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    lq = LandQuery(out, "public")
+    for cond in (dict(column="unit_id", op="=", value="7"), dict(column="appellation", op="in", value=["Lot 1 DP 1", 5]),
+                 dict(column="area_m2", op=">", value=True)):
+        try: lq.search(where=[cond]); assert False, cond
+        except QueryError as e: assert "holds" in str(e) and "values: compare it with" in str(e), e
+    assert lq.search(where=[dict(column="unit_id", op="=", value=7)])["total"] == 1
+    assert lq.parcel(7)["rows"][0]["values"]["mb2023"] == "0000001"          # the parcel tool shows the meshblock
+    assert "mb2023" not in lq.search(where=[dict(column="unit_id", op="=", value=7)])["rows"][0]["values"]
+
+
 def test_contains_is_for_text_columns_only():
     """Free-service review 5 Dec: DuckDB reads 3.0 where the free Worker would read 3; contains on a number is refused."""
     try: out = national_fixture(AREA_ROWS)

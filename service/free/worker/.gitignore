@@ -3,3 +3,4 @@ public.new/
 public.prev/
 .dev.log
 .wrangler/
+.deploy.lock

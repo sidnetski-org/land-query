@@ -11,12 +11,13 @@ from landquery import LandQuery, QueryError
 from server_text import instructions
 
 URL = None
+UA = {"user-agent": "land-query-test/1"}   # Cloudflare refuses Python-urllib's own (error 1010) on workers.dev
 
 
 def rpc(msg, raw=None, headers=None):
     """(HTTP status, parsed JSON or text) for one POST to /mcp."""
     body = raw if raw is not None else json.dumps(msg).encode()
-    try: r = urllib.request.urlopen(urllib.request.Request(URL, body, {"content-type": "application/json", **(headers or {})}), timeout=30)
+    try: r = urllib.request.urlopen(urllib.request.Request(URL, body, {"content-type": "application/json", **UA, **(headers or {})}), timeout=30)
     except urllib.error.HTTPError as e: r = e
     text = r.read().decode()
     try: return r.status, json.loads(text)
@@ -25,7 +26,7 @@ def rpc(msg, raw=None, headers=None):
 
 def get(path):
     u = urllib.parse.urljoin(URL, path)
-    try: r = urllib.request.urlopen(u, timeout=30)
+    try: r = urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=30)
     except urllib.error.HTTPError as e: r = e
     return r.status, r.read().decode(errors="replace")
 
@@ -38,11 +39,14 @@ def chunked_post(n):
     """A POST of n bytes with no content-length (chunked): the Worker must stop reading at its limit."""
     u = urllib.parse.urlparse(URL)
     c = (http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection)(u.hostname, u.port, timeout=30)
-    c.putrequest("POST", u.path); c.putheader("content-type", "application/json"); c.putheader("transfer-encoding", "chunked"); c.endheaders()
-    for i in range(0, n, 16384):
-        part = b" " * min(16384, n - i)
-        c.send(b"%x\r\n%s\r\n" % (len(part), part))
-    c.send(b"0\r\n\r\n")
+    c.putrequest("POST", u.path); c.putheader("content-type", "application/json"); c.putheader("user-agent", UA["user-agent"])
+    c.putheader("transfer-encoding", "chunked"); c.endheaders()
+    try:
+        for i in range(0, n, 16384):
+            part = b" " * min(16384, n - i)
+            c.send(b"%x\r\n%s\r\n" % (len(part), part))
+        c.send(b"0\r\n\r\n")
+    except (BrokenPipeError, ConnectionResetError): pass   # the server may answer (413) before the body ends
     return c.getresponse().status
 
 
@@ -101,7 +105,8 @@ def main(results, url, n=200):
     for uid in rnd.sample(ids, n):
         same(f"parcel {uid}", py(lq, "parcel", uid), call("parcel", {"unit_id": uid}))
     apps = [r[0] for r in lq.db.execute("SELECT appellation FROM units WHERE appellation IS NOT NULL USING SAMPLE 2000 ROWS").fetchall()]
-    apps = rnd.sample(apps, n // 4) + ["Crown Land", "Māori Freehold Land"]   # the second: CRC-32 of non-ASCII text
+    apps = rnd.sample(apps, n // 4) + ["Crown Land", "Otarāua B2E Block"]   # the second: CRC-32 of non-ASCII text
+    if not py(lq, "parcel", None, "Otarāua B2E Block").get("total"): bad.append("no 'Otarāua B2E Block' parcel: pick another macron name")
     for a in apps:
         p, w = py(lq, "parcel", None, a), call("parcel", {"appellation": a})
         if "note" in w:   # many parcels in many cells: an exact total, and the first rows, never others in their place
@@ -113,12 +118,13 @@ def main(results, url, n=200):
     same("parcel bad", py(lq, "parcel", 1.5), call("parcel", {"unit_id": 1.5}))
     pts = lq.db.execute("SELECT (bbox_xmin + bbox_xmax) / 2, (bbox_ymin + bbox_ymax) / 2 FROM units USING SAMPLE 500 ROWS").fetchall()
     num = [c for c in lq.columns if lq.db.execute(f'SELECT typeof("{c}") FROM units WHERE "{c}" IS NOT NULL LIMIT 1').fetchone() in (("DOUBLE",), ("BIGINT",), ("INTEGER",))]
-    checked = 0
+    checked, ok_box = 0, None
+    tried, refused = {50: 0, 200: 0, 500: 0}, {50: 0, 200: 0, 500: 0}
     for x, y in rnd.sample(pts, n // 2):
         half = rnd.choice([50, 200, 500])
-        box = [x - half, y - half, x + half, y + half]
+        box = [x - half, y - half, x + half, y + half]; tried[half] += 1
         w = call("search", {"bbox": box, "columns": ["area_m2"] if "area_m2" in lq.columns else None, "limit": 500})
-        if "too many parcels for the free service" in w.get("error", ""): continue   # its own refusal, checked below
+        if "too many parcels for the free service" in w.get("error", ""): refused[half] += 1; continue   # its own refusal
         # any other error is a difference (unless Python gives the same one)
         same(f"search {box}", py(lq, "search", box, None, ["area_m2"] if "area_m2" in lq.columns else None, 500), w)
         c = rnd.choice(num)
@@ -129,13 +135,20 @@ def main(results, url, n=200):
         for cols in ([], [c], lq.columns[:25]):   # empty means all; more than 20 named: those, with the 100-row cap
             same(f"search {box} columns {len(cols)}", py(lq, "search", box, None, cols, 500), call("search", {"bbox": box, "columns": cols, "limit": 500}))
         checked += 1; ok_box = box
-    if checked < n // 4: bad.append(f"only {checked} of {n // 2} boxes compared")
+    print("refused as too dense for the free service: " + ", ".join(f"{2 * h} m boxes {refused[h]} of {tried[h]}" for h in tried))
+    if checked < n // 4 or ok_box is None: bad.append(f"only {checked} of {n // 2} boxes compared")
+    # the read budget's design (sim/chunk_sim.py): small boxes nearly always answered; 1 km boxes in towns often not
+    for h, most in ((50, 0.02), (200, 0.30)):   # 400 m: 4-23% by sample, 3 seeds 5 Dec
+        if tried[h] and refused[h] > most * tried[h]: bad.append(f"{refused[h]} of {tried[h]} {2 * h} m boxes refused (over {most:.0%})")
     # refusals both services share, in the last box both answered
-    box = ok_box
+    box = ok_box or [0, 0, 1, 1]
     for label, where, cols in [
             ("decile filter", [{"column": "nzdep_decile", "op": "=", "value": 9}], None),
             ("meshblock filter", [{"column": "mb2023", "op": "in", "value": ["0000100", "0000200"]}], None),
             ("decile column in a search", None, ["nzdep_decile"]),
+            ("meshblock column in a search", None, ["mb2023"]),
+            ("text for a number", [{"column": "unit_id", "op": "=", "value": "123"}], None),
+            ("number for text", [{"column": "appellation", "op": "in", "value": ["Lot 1 DP 1", 5]}], None),
             ("op constructor", [{"column": "area_m2", "op": "constructor", "value": 1}], None),
             ("op __proto__", [{"column": "area_m2", "op": "__proto__", "value": 1}], None),
             ("op hasOwnProperty", [{"column": "area_m2", "op": "hasOwnProperty", "value": 1}], None),
@@ -147,8 +160,10 @@ def main(results, url, n=200):
         p, w = py(lq, "search", box, where, cols, 100), call("search", {"bbox": box, "where": where, "columns": cols})
         same(f"refusal: {label}", p, w)
         if "error" not in w: bad.append(f"not refused: {label}")
-    if any("nzdep_decile" in r["values"] for r in call("search", {"bbox": box, "limit": 5}).get("rows", [])):
-        bad.append("a search returns the decile")
+    if any("nzdep_decile" in r["values"] or "mb2023" in r["values"] for r in call("search", {"bbox": box, "limit": 5}).get("rows", [])):
+        bad.append("a search returns the decile or the meshblock code")
+    for far in ([2e20, 0, 2e20, 0], [-1e9, -1e9, -1e9, -1e9], [-20000, -20000, 0, 0], [1760000, 5440000, 1760000, 5440000]):
+        same(f"search far or on a square's edge {far}", py(lq, "search", far, None, None, 100), call("search", {"bbox": far}))
     for col in ("appellation", "suburb_locality"):   # text columns: contains and in agree, on a value in the box
         got = call("search", {"bbox": box, "columns": [col], "where": [{"column": col, "op": "not_null"}], "limit": 1})["rows"]
         if not got: continue
