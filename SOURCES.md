@@ -202,7 +202,11 @@ islands, so their height columns are empty; nor do LINZ's building outlines reac
 Built on the laptop from the national index by `pipeline/areas.py` (tests: `pipeline/test_areas.py`): each parcel is
 placed by its point (`rep_x`, `rep_y`) in one 2023 meshblock, and figures are rolled up from parcels to SA1, SA2, SA3,
 district, region and New Zealand. Not in the published index; on the map (decile, SA2 and town, 3 Dec 2026) and, when
-prepared with the area files, in the query service (`meshblocks` and `nzdep` in "Register: national index").
+prepared with the area files, in the query service (`meshblocks` and `nzdep` in "Register: national index"). `areas.json`
+names the index build it was made from (`index_built`, `index_commit`, from 4 Dec 2026); `prepare_national.py` refuses
+area files from another build and records how many index parcels they lack. A parcel without a point is unplaced; an
+index with a parcel id twice is refused. On the map, zoomed out, a cell takes the decile covering most of its area,
+never an average ([review](docs/reviews/2026-12-04-area-ladder-review.md)).
 
 | Source | What | Licence | Notes |
 | --- | --- | --- | --- |

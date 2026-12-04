@@ -2,7 +2,7 @@
 
 One place for the wording: service/landquery.py adds `area_summary` to each parcel row; free/build_cells.py writes
 the same texts into meta.json for the free Worker; site/map.js has its own copy, checked against this one by
-site/test_site.py and service/test_area.py.
+site/test_popup.py and service/free/test_area_worker.py (run by site/test_site.py and service/test_service.py).
 """
 
 # the parcel columns the area ladder (pipeline/areas.py) adds to the query service's results (prepare_national.py)
