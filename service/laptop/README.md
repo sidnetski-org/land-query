@@ -34,3 +34,12 @@ assets, service/data-worker) are built and published from Sid's laptop by `site/
   stale, and every parcel's note then says "as of" their date. The fetch does not place parcels: the next publish does
   (`site/publish_full.sh`, about 10 minutes for the whole country), as it does for tsunami and liquefaction.
 
+## The monthly DOC tracks fetch (T-139)
+
+- `landquery-tracks-fetch.timer`: the 1st of each month, 01:10 NZ (after the conservation land fetch at 01:00). Runs
+  `pipeline/tracks.py fetch ~/work/projects/land-query-tracks`: DOC's Tracks layer (DOC_Tracks_Open_Data, CC BY 4.0,
+  about 3,300 lines) into `tracks.parquet` and `tracks.json`. A read that fails, is malformed (an unknown type, the
+  licence gone from the item's licenseInfo, an item titled deprecated) or shrinks under half (count or length) keeps
+  last month's tracks, marked stale; the page and every note then say "as of" their date. The fetch does not place
+  parcels: the next publish does (`site/publish_full.sh`), as for conservation land.
+

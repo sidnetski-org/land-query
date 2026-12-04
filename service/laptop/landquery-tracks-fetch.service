@@ -1,0 +1,9 @@
+[Unit]
+Description=land-query: monthly fetch of DOC Tracks (pipeline/tracks.py fetch; ~3,300 lines, under a minute; a failed read keeps last month's)
+[Service]
+Type=oneshot
+WorkingDirectory=%h/work/projects/land-query
+ExecStart=%h/work/projects/land-query/.venv/bin/python %h/work/projects/land-query/pipeline/tracks.py fetch %h/work/projects/land-query-tracks
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h
