@@ -1410,7 +1410,8 @@ def tracks_dir(index_dir, now="2026-12-05T02:00:00Z"):
     sys.path.insert(0, os.path.join(cat.ROOT, "pipeline"))
     import tracks as T
     feats = [dict(type="Feature", geometry=mapping(g), properties=dict(OBJECTID=n, TechObjectName=name, FlocID=f"A-TK0{n}",
-                                                                       ObjectType="Track Visitor", SubObjectType=t, SubObjectTypeKey=None))
+                                                                       ObjectType="Track Visitor", SubObjectType=t, SubObjectTypeKey=None,
+                                                                       CharName2="USER_STATUS", CharValue2="OPEN"))   # DOC's record status: only OPEN is placed
              for n, t, name, g in [(1, "Great Walk", "A Great Walk", LineString([(10, -50), (10, 100)])),
                                     (2, "Route", "B Route", LineString([(840, 450), (840, 600)])),
                                     (3, "Pavement", "School Path", LineString([(0, -5), (20, -5)]))]]
