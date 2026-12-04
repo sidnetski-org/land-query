@@ -1,0 +1,220 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": 1,
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       1775000,
+       5935000
+      ],
+      [
+       1775000,
+       5935100
+      ],
+      [
+       1775100,
+       5935100
+      ],
+      [
+       1775100,
+       5935000
+      ],
+      [
+       1775000,
+       5935000
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "OBJECTID": 1,
+    "LiquefactionAssessmentLevel": "B",
+    "Vulnerability": "Low",
+    "VulnerabilityDescription": null,
+    "DataSource": null,
+    "RecordStatus": "Current",
+    "MaintenanceComment": null,
+    "VALIDATIONSTATE": null,
+    "Shape__Area": 10000.0,
+    "Shape__Length": 400.0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 2,
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       1775100,
+       5935000
+      ],
+      [
+       1775100,
+       5935100
+      ],
+      [
+       1775200,
+       5935100
+      ],
+      [
+       1775200,
+       5935000
+      ],
+      [
+       1775100,
+       5935000
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "OBJECTID": 2,
+    "LiquefactionAssessmentLevel": "B",
+    "Vulnerability": "Very Low",
+    "VulnerabilityDescription": null,
+    "DataSource": null,
+    "RecordStatus": "Current",
+    "MaintenanceComment": null,
+    "VALIDATIONSTATE": null,
+    "Shape__Area": 10000.0,
+    "Shape__Length": 400.0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 3,
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       1775200,
+       5935000
+      ],
+      [
+       1775200,
+       5935100
+      ],
+      [
+       1775300,
+       5935100
+      ],
+      [
+       1775300,
+       5935000
+      ],
+      [
+       1775200,
+       5935000
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "OBJECTID": 3,
+    "LiquefactionAssessmentLevel": "B",
+    "Vulnerability": "Possible",
+    "VulnerabilityDescription": null,
+    "DataSource": null,
+    "RecordStatus": "Current",
+    "MaintenanceComment": null,
+    "VALIDATIONSTATE": null,
+    "Shape__Area": 10000.0,
+    "Shape__Length": 400.0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 4,
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       1775300,
+       5935000
+      ],
+      [
+       1775300,
+       5935100
+      ],
+      [
+       1775400,
+       5935100
+      ],
+      [
+       1775400,
+       5935000
+      ],
+      [
+       1775300,
+       5935000
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "OBJECTID": 4,
+    "LiquefactionAssessmentLevel": "B",
+    "Vulnerability": "Unlikely",
+    "VulnerabilityDescription": null,
+    "DataSource": null,
+    "RecordStatus": "Current",
+    "MaintenanceComment": null,
+    "VALIDATIONSTATE": null,
+    "Shape__Area": 10000.0,
+    "Shape__Length": 400.0
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 5,
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       1775400,
+       5935000
+      ],
+      [
+       1775400,
+       5935100
+      ],
+      [
+       1775500,
+       5935100
+      ],
+      [
+       1775500,
+       5935000
+      ],
+      [
+       1775400,
+       5935000
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "OBJECTID": 5,
+    "LiquefactionAssessmentLevel": "B",
+    "Vulnerability": "Undetermined",
+    "VulnerabilityDescription": null,
+    "DataSource": null,
+    "RecordStatus": "Current",
+    "MaintenanceComment": null,
+    "VALIDATIONSTATE": null,
+    "Shape__Area": 10000.0,
+    "Shape__Length": 400.0
+   }
+  }
+ ]
+}

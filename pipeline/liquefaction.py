@@ -5,7 +5,10 @@ Councils assess liquefaction to the MBIE/MfE (2017) guidance "Planning and engin
 liquefaction-prone land". One national class list, as the councils use the guidance's categories:
   Level A and B (desktop / calibrated desktop): "Liquefaction damage is possible", "Liquefaction damage is unlikely",
       refined by some councils to "Very low liquefaction vulnerability" (e.g. shallow rock);
-  Level B and above: liquefaction vulnerability grades Very low, Low, Medium, High (Auckland's calibrated layer).
+  Level B and above: liquefaction vulnerability grades Very low, Low, Medium, High (Christchurch's layer);
+  Auckland's calibrated (Level B) layer names its categories in short: "Possible", "Unlikely", "Low", "Very Low",
+      read as the classes above, and "Undetermined" (the guidance's category for land where the vulnerability could
+      not be determined): its own class, never Unlikely and never Outside, the least severe in a tie.
 The council's own label is kept in liq_note. Water polygons are not a class: they are skipped (and counted), but are
 inside the council's study area.
 
@@ -34,7 +37,9 @@ from shapely.geometry import shape
 
 # the national classes, most severe first (the order breaks a tie between two classes covering a parcel equally, and is
 # the map's legend order). "Possible" (Level A/B) may hold any grade from Low to High, so it sits between them.
-ORDER = ["High", "Medium", "Possible", "Low", "Unlikely", "Very low"]
+# "Undetermined" (MBIE/MfE 2017: the category could not be determined) says nothing either way: last, so it never
+# names a parcel over a class that does say something, and it is never read as Unlikely.
+ORDER = ["High", "Medium", "Possible", "Low", "Unlikely", "Very low", "Undetermined"]
 NONE = "Outside"
 SKIP = ["Water"]   # polygons of the study area that are not a class: skipped, counted
 MIN_SHARE, MIN_AREA = 0.10, 1000.0   # as tsunami.py: a class names the parcel over 10% of it, or 1,000 m2 of a large one
@@ -46,8 +51,10 @@ def national_class(label):
     t = re.sub(r"\s+", " ", str(label or "")).strip().lower()
     if not t: return None
     if t == "water": return "Water"
-    if "damage is possible" in t: return "Possible"
-    if "damage is unlikely" in t: return "Unlikely"
+    if t == "undetermined": return "Undetermined"
+    # Level A/B categories; Auckland writes them in one word ("Possible", "Unlikely")
+    if t == "possible" or "damage is possible" in t: return "Possible"
+    if t == "unlikely" or "damage is unlikely" in t: return "Unlikely"
     # vulnerability grades (Level B and above; Tasman's refined "Very Low Liquefaction Vulnerability")
     m = re.fullmatch(r"(very low|low|medium|high)( liquefaction)?( vulnerability| susceptibility)?( category)?", t)
     if m: return m.group(1).capitalize()
@@ -57,6 +64,8 @@ def national_class(label):
 # Every source here states CC BY 4.0 on its dataset. enabled=False: registered, not fetched.
 # The assessment level: one for the whole layer (level), or per polygon (level_field, its values named by levels; a value
 # outside levels makes the source malformed, as an unknown label does).
+# keep: {field: [values]}, the polygons taken (sent to the server as the query's where clause, and checked again on
+# each feature read, so a server that ignores the clause changes nothing); the others are dropped.
 SOURCES = [
     dict(council="Tasman District Council", districts=["Tasman District"], enabled=True,
          url="https://gispublic.tasman.govt.nz/server/rest/services/OpenData/OpenData_Environment_Hazards/MapServer/8",
@@ -64,12 +73,19 @@ SOURCES = [
          licence="CC BY 4.0 (Tasman District Council)",
          credit="Contains data from Tasman District Council, licensed under CC BY 4.0",
          note="Tasman District Council, Liquefaction Vulnerability Assessment (Level A, Tasman Regional Liquefaction Assessment 2021)"),
-    # T-35: the record says CC BY 4.0, but Auckland Council's open-data licence may restrict on-supply of third-party
-    # data: check that clause, and the layer's field name and values (not read: no network on 5 Dec), before enabling.
+    # Auckland (enabled 5 Dec, T-134): the layer's record states CC BY 4.0, and Auckland Council's open-data user licence
+    # says all its data is CC BY 4.0 unless stated; its restriction on on-supply covers only data the council acquired
+    # from third parties under licence, and sensitive or draft data (read by the chief of staff, 5 Dec; research note,
+    # end). This layer is the council's own. (Auckland's zoning licence question, T-35, is separate and still open.)
+    # The layer as read 5 Dec: 1,172 polygons; Vulnerability "Low", "Very Low", "Possible", "Unlikely", "Undetermined";
+    # LiquefactionAssessmentLevel "B"; RecordStatus "Current" (only Current polygons are taken); no date field.
     # A wrong field or an unknown label stops this source only (it fails, or keeps last month's), never the others.
-    dict(council="Auckland Council", districts=["Auckland"], enabled=False,
+    dict(council="Auckland Council", districts=["Auckland"], enabled=True,
          url="https://services1.arcgis.com/n4yPwebTjJCmXB6W/arcgis/rest/services/Liquefaction_Vulnerability_Calibrated_Assessment/FeatureServer/0",
-         field="LIQUEFACTION_VULNERABILITY", date_field=None, level="Level B (calibrated desktop) assessment",
+         field="Vulnerability", date_field=None, level=None, level_field="LiquefactionAssessmentLevel",
+         levels={"A": "Level A (basic desktop) assessment", "B": "Level B (calibrated desktop) assessment",
+                 "C": "Level C (detailed area-wide) assessment"},
+         keep={"RecordStatus": ["Current"]},
          licence="CC BY 4.0 (Auckland Council)",
          credit="Contains data from Auckland Council, licensed under CC BY 4.0",
          note="Auckland Council, Liquefaction Vulnerability Calibrated Assessment"),
@@ -98,10 +114,12 @@ def features_to_areas(feats, s):
     missing class or level field (a malformed or misconfigured source)."""
     import hazards
     got, dates = [], []
+    keep = s.get("keep") or {}
     for f in feats:
         props = f.get("properties") or {}
-        for k in (s["field"], s.get("level_field")):
+        for k in (s["field"], s.get("level_field"), *keep):
             if k and k not in props: raise RuntimeError(f"field {k!r} not in the layer (fields: {sorted(props)})")
+        if any(props[k] not in vs for k, vs in keep.items()): continue   # e.g. Auckland's polygons not "Current"
         if not f.get("geometry"): continue
         label = props.get(s["field"]); c = national_class(label)
         if c is None: raise RuntimeError(f"liquefaction label {label!r} is not one of the known categories")
@@ -117,12 +135,18 @@ def features_to_areas(feats, s):
     return got, dates
 
 
+def where_clause(s):
+    """The query's where clause: a source's keep ({field: [values]}) as SQL, else every polygon."""
+    q = lambda v: "'" + str(v).replace("'", "''") + "'"
+    return " AND ".join(f"{k} IN ({', '.join(q(v) for v in vs)})" for k, vs in (s.get("keep") or {}).items()) or "1=1"
+
+
 def read_source(s):
     """One source's areas from its server (paged ArcGIS query, outSR 2193, GeoJSON): ([(class, label, geometry)], dates)."""
     import arcgis
     gt = arcgis._get(s["url"], {"f": "json"}, 60).get("geometryType")
     if gt != "esriGeometryPolygon": raise RuntimeError(f"{s['url']} is a {gt} layer, not areas")
-    feats = arcgis.query_all(s["url"], dict(where="1=1", outFields="*", outSR=2193, maxAllowableOffset=1), page_size=100)
+    feats = arcgis.query_all(s["url"], dict(where=where_clause(s), outFields="*", outSR=2193, maxAllowableOffset=1), page_size=100)
     return features_to_areas(feats, s)
 
 
