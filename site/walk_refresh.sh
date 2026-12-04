@@ -14,8 +14,8 @@
 # month's files as they were and exits non-zero with the reason (also noted in ~/work/NEXT.md under the timer); the
 # nightly publish then carries on with them. publish_if_changed.sh sees the new file's mtime and publishes it.
 # Release (ODbL): the file in use goes out as release walking-YYYY-MM-01 (the extract's month) of the public
-# repository, as walking-2026-12-01 did; never by the timer, never in tests. The map page links the release by name
-# (site/map.html): point it at the new tag after releasing.
+# repository, as walking-2026-12-01 did; run by the timer's service after each refresh (ExecStartPost: does nothing when
+# this extract is already released), never in tests. The map page links the list of walking releases (site/map.html).
 # Paths: LQ (this clone), LQ_NATIONAL (the national index folder), LQ_WALK (the walking file publish_full.sh reads; its
 # folder is OUT, OUT's parent holds osm/ with the extract).
 set -euo pipefail
@@ -73,7 +73,6 @@ if [ "$mode" = release ]; then
   fi
   "${cmd[@]}"
   echo "released $tag (extract $extract)"
-  grep -q "releases/tag/$tag" "$LQ/site/map.html" || echo "site/map.html still links another walking release: point it at $tag"
   exit 0
 fi
 
@@ -115,4 +114,4 @@ mv -f "$tmp/new-zealand-latest.osm.pbf" "$PBF" && mv -f "$tmp/new-zealand-latest
   || fail "the new distances are in place but the extract could not be moved to $PBF (a rebuild by publish_full.sh would use the old one)"
 echo "$(date -u +%FT%TZ) extract $(extract_of "$OUTD/walk.json") md5 $sum" >> "$W/refresh.log"
 echo "walking distances refreshed: extract $(extract_of "$OUTD/walk.json") (was $(extract_of "$OUTD.prev/walk.json")); the next map publish carries them"
-echo "ODbL: release them with site/walk_refresh.sh --release (a person runs it), then point site/map.html at the new tag"
+echo "ODbL: the service releases them next (site/walk_refresh.sh --release)"

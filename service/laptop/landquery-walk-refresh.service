@@ -4,6 +4,8 @@ Description=land-query: monthly OpenStreetMap refresh of the walking distances (
 Type=oneshot
 WorkingDirectory=%h/work/projects/land-query
 ExecStart=%h/work/projects/land-query/site/walk_refresh.sh
+# then release the file in use under the ODbL (does nothing when this extract is already released)
+ExecStartPost=%h/work/projects/land-query/site/walk_refresh.sh --release
 Nice=10
 IOSchedulingClass=idle
 TimeoutStartSec=3h
