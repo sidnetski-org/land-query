@@ -19,6 +19,8 @@ import pandas as pd
 import shapely
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from area_text import AREA_COLS
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pipeline"))
+from areas import check_files
 
 TILE = 40_000
 
@@ -34,9 +36,12 @@ def read_areas(areas_dir):
     have = set(pq.read_schema(f).names)   # built without the NZDep file: no decile column, so every decile is empty
     pa = pd.read_parquet(f, columns=["parcel_id"] + [c for c in AREA_COLS if c in have])
     if pa.parcel_id.duplicated().any(): sys.exit("parcel_areas.parquet: a parcel appears twice")
+    meta = json.load(open(os.path.join(areas_dir, "areas.json")))
+    bad = check_files(areas_dir, meta)
+    if bad: sys.exit(bad)
     for c in AREA_COLS:
         pa[c] = (pa[c] if c in pa else pd.Series(pd.NA, index=pa.index)).astype("Int64" if c == "nzdep_decile" else "string")
-    return pa.set_index("parcel_id"), json.load(open(os.path.join(areas_dir, "areas.json")))
+    return pa.set_index("parcel_id"), meta
 
 
 def check_areas_build(meta, prov):

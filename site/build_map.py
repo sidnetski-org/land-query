@@ -27,6 +27,7 @@ from shapely import clip_by_rect
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "pipeline"))
+import areas    # check_files: the area files are the set areas.json describes (T-132)
 import zoning   # zone_class for council parcels from their own zones (T-38)
 OUT = sys.argv[1] if len(sys.argv) > 1 else "map-site"
 ORIGIN = (1600000, 5300000)          # piece squares are counted from here (NZTM2000)
@@ -236,6 +237,8 @@ def check_joins(nf, joins):
         meta_f = os.path.join(os.path.dirname(f), "areas.json")
         if os.path.basename(f) != "parcel_areas.parquet" or not os.path.exists(meta_f): continue
         meta = json.load(open(meta_f))
+        bad = areas.check_files(os.path.dirname(f), meta)   # finding 16: areas.json beside other parquet files
+        if bad: sys.exit(bad)
         for k in ("built", "commit"):
             a, i = meta.get(f"index_{k}"), prov.get(k)
             if a is not None and i is not None and a != i:

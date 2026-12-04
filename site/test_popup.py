@@ -33,6 +33,23 @@ def test_the_map_and_the_query_services_give_the_same_decile_meaning_and_credit(
     assert got["credit"] == area_text.NZDEP_CREDIT
 
 
+def test_the_map_and_the_query_services_accept_the_same_deciles():
+    """Review finding 15: one rule in all three copies (area_text, map.js, the Worker; test_area_worker checks the last)."""
+    if not node(): return
+    ds = [None, 0, 1, 10, 11, -3, 3.0, 5.7, "7", "", " ", "x", True, False, [], {}]
+    got = run_area_js([["nzdepDecile", d] for d in ds])["out"]
+    assert got == [area_text.nzdep_decile(d) for d in ds], list(zip(ds, got))
+
+
+def test_an_odd_decile_never_stops_the_area_summary():
+    """Review finding 15: int(NaN) used to raise in area_summary; now NaN, infinity and 12 are no decile."""
+    for d in (float("nan"), float("inf"), 12, "12", ""):
+        a = area_text.area_summary(dict(sa2_name="Kelburn", nzdep_decile=d))
+        assert a["nzdep_decile"] is None and a["nzdep_meaning"] is None and a["sources"] == ["meshblocks"], (d, a)
+    assert area_text.area_summary(dict(nzdep_decile=float("nan"))) is None
+    assert area_text.area_summary(dict(nzdep_decile=7.0))["nzdep_decile"] == 7
+
+
 def test_decile_meanings_read_from_both_ends():
     m = area_text.nzdep_meaning
     assert m(1).startswith("Decile 1 of 10: among the 10% least deprived areas in New Zealand.")
@@ -46,7 +63,7 @@ def test_the_panel_shows_sa2_town_district_and_decile_with_its_meaning_and_credi
     r = dict(sa2_name="Kelburn", urban_rural_name="Wellington", territorial_authority="Wellington City", nzdep_decile=2)
     html = run_area_js([["areaItems", r]])["out"][0]
     for part in ("Neighbourhood (Stats NZ SA2)</dt><dd>Kelburn", "Town (Stats NZ urban or rural area)</dt><dd>Wellington",
-                 "District</dt><dd>Wellington City", "Deprivation (NZDep2023)</dt><dd>2 of 10",
+                 "District</dt><dd>Wellington City", "Deprivation of the immediate area (NZDep2023, by SA1)</dt><dd>2 of 10",
                  "among the 20% least deprived areas", "Stats NZ", "University of Otago (Atkinson, Salmond, Crampton, Viggers and Lacey), CC BY 4.0", "Changed by land-query"):
         assert part in html.replace("&#39;", "'"), (part, html)
     assert html.startswith('<dt class="grp">Area</dt>')
