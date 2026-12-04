@@ -1,5 +1,9 @@
 """Tests for the map build (site/build_map.py) that need no network. Run: python3 site/test_site.py"""
 import importlib.util, os, sys, tempfile, time
+# These tests never read the caller's LQ_* (publish_full.sh runs them with LQ_TRACKS, LQ_AREA_STATS, ... exported, and
+# build_map.py reads them at import): on 5 Dec two publishes stopped on tests that saw a real layer's file (area stats,
+# then DOC tracks). Cleared before anything is imported; each test sets what it needs.
+for _k in [k for k in os.environ if k.startswith("LQ_")]: del os.environ[_k]
 from shapely.geometry import box
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.argv = [sys.argv[0], "/nonexistent"]
@@ -711,6 +715,20 @@ def test_a_failed_build_says_so_and_shows_the_end_of_its_log():
     src = open(os.path.join(HERE, "publish_full.sh")).read()
     i = src.index('> "$OUT/build.log" 2>&1'); after = src[i:i + 400]
     assert "failed: not publishing" in after and 'tail -n 25 "$OUT/build.log"' in after and "exit 1" in after, after
+
+
+def test_the_site_tests_run_with_no_lq_variable_from_the_caller():
+    """Regression (5 Dec, second publish failure): with LQ_TRACKS exported by publish_full.sh, build_map.TRACKS was set
+    at import and the conservation group-notes test also saw a tracks note. The suite clears LQ_* before importing
+    build_map: imported under a caller's LQ_* (as publish_full.sh runs it), the map module must see none of them."""
+    import subprocess
+    env = dict(os.environ, LQ_TRACKS="/nonexistent/parcel_tracks.parquet", LQ_CONSERVATION="/nonexistent/c.parquet",
+               LQ_AREA_STATS="/nonexistent", LQ_NATIONAL="/nonexistent", LQ_FULL="1")
+    code = ("import sys, os; sys.path.insert(0, sys.argv[1]); import test_site as t; "
+            "assert not [k for k in os.environ if k.startswith('LQ_')]; "
+            "assert t.B.TRACKS is None and t.B.CONSERVATION is None and not t.B.NATIONAL and not t.B.FULL, 'leaked'; print('clean')")
+    r = subprocess.run([sys.executable, "-c", code, HERE], env=env, capture_output=True, text=True, cwd=HERE)
+    assert r.returncode == 0 and "clean" in r.stdout, r.stdout[-800:] + r.stderr[-1500:]
 
 
 def test_the_publish_fingerprint_tests_ignore_the_callers_lq_variables():
