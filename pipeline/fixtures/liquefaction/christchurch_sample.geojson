@@ -1,0 +1,263 @@
+{
+"type": "FeatureCollection",
+"features": [
+{
+"type": "Feature",
+"id": 1,
+"geometry": {
+"type": "Polygon",
+"coordinates": [
+[
+[
+1590000,
+5185000
+],
+[
+1590100,
+5185000
+],
+[
+1590100,
+5185100
+],
+[
+1590000,
+5185100
+],
+[
+1590000,
+5185000
+]
+]
+]
+},
+"properties": {
+"OBJECTID": 1,
+"Liq_Cat": "High Liquefaction Vulnerability",
+"Detail": "LEVEL_C",
+"Study_Date": 1573642800000,
+"Author": "Tonkin & Taylor Ltd",
+"Rept_Ref": null,
+"Uncert": null,
+"Notes": null,
+"Shape__Area": 10000.0,
+"Shape__Length": 400.0
+}
+},
+{
+"type": "Feature",
+"id": 2,
+"geometry": {
+"type": "Polygon",
+"coordinates": [
+[
+[
+1590100,
+5185000
+],
+[
+1590200,
+5185000
+],
+[
+1590200,
+5185100
+],
+[
+1590100,
+5185100
+],
+[
+1590100,
+5185000
+]
+]
+]
+},
+"properties": {
+"OBJECTID": 2,
+"Liq_Cat": "High Liquefaction Vulnerability",
+"Detail": "LEVEL_B",
+"Study_Date": 1573642800000,
+"Author": "Tonkin & Taylor Ltd",
+"Rept_Ref": null,
+"Uncert": null,
+"Notes": null,
+"Shape__Area": 10000.0,
+"Shape__Length": 400.0
+}
+},
+{
+"type": "Feature",
+"id": 3,
+"geometry": {
+"type": "Polygon",
+"coordinates": [
+[
+[
+1590200,
+5185000
+],
+[
+1590300,
+5185000
+],
+[
+1590300,
+5185100
+],
+[
+1590200,
+5185100
+],
+[
+1590200,
+5185000
+]
+]
+]
+},
+"properties": {
+"OBJECTID": 3,
+"Liq_Cat": "Medium Liquefaction Vulnerability",
+"Detail": "LEVEL_B",
+"Study_Date": 1573642800000,
+"Author": "Tonkin & Taylor Ltd",
+"Rept_Ref": null,
+"Uncert": null,
+"Notes": null,
+"Shape__Area": 10000.0,
+"Shape__Length": 400.0
+}
+},
+{
+"type": "Feature",
+"id": 4,
+"geometry": {
+"type": "Polygon",
+"coordinates": [
+[
+[
+1590300,
+5185000
+],
+[
+1590400,
+5185000
+],
+[
+1590400,
+5185100
+],
+[
+1590300,
+5185100
+],
+[
+1590300,
+5185000
+]
+]
+]
+},
+"properties": {
+"OBJECTID": 4,
+"Liq_Cat": "Low Liquefaction Vulnerability",
+"Detail": "LEVEL_C",
+"Study_Date": 1573642800000,
+"Author": "Tonkin & Taylor Ltd",
+"Rept_Ref": null,
+"Uncert": null,
+"Notes": null,
+"Shape__Area": 10000.0,
+"Shape__Length": 400.0
+}
+},
+{
+"type": "Feature",
+"id": 5,
+"geometry": {
+"type": "Polygon",
+"coordinates": [
+[
+[
+1590000,
+5185100
+],
+[
+1590100,
+5185100
+],
+[
+1590100,
+5185200
+],
+[
+1590000,
+5185200
+],
+[
+1590000,
+5185100
+]
+]
+]
+},
+"properties": {
+"OBJECTID": 5,
+"Liq_Cat": "Liquefaction Damage is Possible",
+"Detail": "LEVEL_A",
+"Study_Date": 1573642800000,
+"Author": "Tonkin & Taylor Ltd",
+"Rept_Ref": null,
+"Uncert": null,
+"Notes": null,
+"Shape__Area": 10000.0,
+"Shape__Length": 400.0
+}
+},
+{
+"type": "Feature",
+"id": 6,
+"geometry": {
+"type": "Polygon",
+"coordinates": [
+[
+[
+1590100,
+5185100
+],
+[
+1590200,
+5185100
+],
+[
+1590200,
+5185200
+],
+[
+1590100,
+5185200
+],
+[
+1590100,
+5185100
+]
+]
+]
+},
+"properties": {
+"OBJECTID": 6,
+"Liq_Cat": "Liquefaction Damage is Unlikely",
+"Detail": "LEVEL_A",
+"Study_Date": 1573642800000,
+"Author": "Tonkin & Taylor Ltd",
+"Rept_Ref": null,
+"Uncert": null,
+"Notes": null,
+"Shape__Area": 10000.0,
+"Shape__Length": 400.0
+}
+}
+]
+}
