@@ -23,3 +23,14 @@ assets, service/data-worker) are built and published from Sid's laptop by `site/
   keeps last month's file, exits non-zero and adds a line to `~/work/NEXT.md`.
 - The ODbL release of each new file is not automatic: a person runs `site/walk_refresh.sh --release` (look first with
   `--release --dry-run`), then points the release link in `site/map.html` at the new tag.
+
+## The monthly conservation land fetch (T-136)
+
+- `landquery-conservation-fetch.timer`: the 1st of each month, 01:00 NZ (before the tsunami 01:30 and liquefaction
+  01:45 fetches on the 1st, the walking refresh on the 2nd at 01:15, and the 02:20 publish). Runs
+  `pipeline/conservation.py fetch ~/work/projects/land-query-conservation`: DOC's Public Conservation Land layer
+  (CC BY 4.0, about 11,000 polygons) into `lands.parquet` and `lands.json`. A read that fails, is malformed (an
+  unknown Type, the licence gone from the layer's description) or shrinks under half keeps last month's lands, marked
+  stale, and every parcel's note then says "as of" their date. The fetch does not place parcels: the next publish does
+  (`site/publish_full.sh`, about 10 minutes for the whole country), as it does for tsunami and liquefaction.
+

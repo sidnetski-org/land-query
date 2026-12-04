@@ -9,7 +9,8 @@ SITE_DIR is the build just published (OUT/site). Checks, against what is live:
      area values (NZDep decile, SA2, town) equal the area ladder's parquet (LQ_AREAS), the pilot area included;
      (regression: 2026-12-03 Porirua parcels lost their SA2 and town); walking distances equal
      pipeline/walking.py's parquet (LQ_WALK); tsunami zones and liquefaction classes, shares and notes equal
-     pipeline/tsunami.py's and pipeline/liquefaction.py's parquet files (LQ_TSUNAMI, LQ_LIQUEFACTION; T-134), a
+     pipeline/tsunami.py's and pipeline/liquefaction.py's parquet files (LQ_TSUNAMI, LQ_LIQUEFACTION; T-134), and
+     conservation land's class, distances, share and note pipeline/conservation.py's (LQ_CONSERVATION; T-136), a
      parcel missing from the file being empty.
 Prints each failure and exits 1 on any; publish_full.sh then puts the previous page back.
 Fetches use curl (the data worker refuses Python's default client), retrying any error: about 4% of TLS handshakes
@@ -20,7 +21,9 @@ FIXED = [3794867, 7206997, 3705645]   # Porirua pilot (Pukerua Bay), Ashburton r
 N_RANDOM = 5
 # T-134: the hazard join files (site/publish_full.sh exports both), their columns as the map's detail rows hold them
 HAZARD_FILES = [("LQ_TSUNAMI", "tsunami", ["tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note"]),
-                ("LQ_LIQUEFACTION", "liquefaction", ["liq_class", "liq_pct", "liq_note"])]
+                ("LQ_LIQUEFACTION", "liquefaction", ["liq_class", "liq_pct", "liq_note"]),
+                # T-136: conservation land (every parcel in the country; publish_full.sh exports LQ_CONSERVATION)
+                ("LQ_CONSERVATION", "conservation land", ["cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note"])]
 
 
 def hazard_refs(cols, sample):
@@ -42,6 +45,7 @@ def hazard_refs(cols, sample):
 def same_hazard(c, g, w):
     """A live value against the file's: shares within the map's rounding (0.1), classes and notes exactly."""
     if c.endswith("_pct"): return (g is None) == (w is None) and (g is None or abs(g - w) <= 0.051)
+    if c.endswith("_m"): return (g is None) == (w is None) and (g is None or abs(g - w) <= 0.5)   # metres (T-136), as walking's
     return g == w
 
 

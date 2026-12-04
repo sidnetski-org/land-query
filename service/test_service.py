@@ -815,7 +815,7 @@ def test_prepare_on_the_command_line_stops_on_area_files_of_another_index_build(
         assert r.returncode != 0 and "rebuild them" in r.stderr and not os.path.exists(os.path.join(out, "units.parquet")), r.stderr
 
 
-def run_publish_free(areas, nat=None, tsunami=None, liq=None, t=None):
+def run_publish_free(areas, nat=None, tsunami=None, liq=None, t=None, cons=None):
     """service/free/publish_free_if_changed.sh run as it is, in a stand-in checkout (the real prepare_national.py and
     pipeline, a deploy.sh that only notes what it was given), over national_index_dir (or `nat`), `areas` (a folder or
     None), and the tsunami and liquefaction folders `tsunami`, `liq` (None: a folder holding nothing). `t`: a folder
@@ -841,6 +841,7 @@ def run_publish_free(areas, nat=None, tsunami=None, liq=None, t=None):
     env = dict(os.environ, HOME=home, LQ=lq, LQ_NATIONAL=nat, LQ_AREAS_DIR=areas or os.path.join(t, "no-areas"),
                LQ_TSUNAMI=os.path.join(tsunami or os.path.join(t, "no-tsunami"), "parcel_tsunami.parquet"),
                LQ_LIQUEFACTION=os.path.join(liq or os.path.join(t, "no-liquefaction"), "parcel_liquefaction.parquet"),
+               LQ_CONSERVATION=os.path.join(cons or os.path.join(t, "no-conservation"), "parcel_conservation.parquet"),
                LQ_FREE_RESULTS=os.path.join(t, "res"))
     r = subprocess.run(["bash", os.path.join(cat.ROOT, "service", "free", "publish_free_if_changed.sh")], env=env,
                        capture_output=True, text=True)
@@ -991,7 +992,7 @@ def test_tsunami_and_liquefaction_are_served_searchable_with_their_notes_sources
     import landquery
     for audience in ("public", "internal"):
         lq = LandQuery(out, audience)
-        assert set(landquery.NOTE_ONLY) | {"tsunami_zone", "tsunami_zone_pct", "liq_class", "liq_pct"} <= set(lq.columns)
+        assert {"tsunami_zone_note", "liq_note", "tsunami_zone", "tsunami_zone_pct", "liq_class", "liq_pct"} <= set(lq.columns)
         v7, v8 = (lq.parcel(i)["rows"][0]["values"] for i in (7, 8))
         assert v7["tsunami_zone"] == "Red" and v7["tsunami_zone_pct"] == 50.0 and "A region tsunami evacuation zones" in v7["tsunami_zone_note"]
         assert v7["liq_class"] == "Possible" and v7["liq_pct"] == 50.0
@@ -1199,6 +1200,109 @@ def test_the_hosted_service_prepares_with_the_hazard_files_when_present():
     except SystemExit as e: assert "placed on the index commit old" in str(e)
     assert "LANDQ_TSUNAMI_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
     assert "LANDQ_LIQUEFACTION_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
+
+# ---- T-136: DOC's public conservation land in the query services ----
+
+def conservation_dir(index_dir, now="2026-12-05T02:00:00Z"):
+    """pipeline/conservation.py's fetch (a made-up marginal strip along parcel 7's east side, a reserve 300 m east of
+    parcel 8) and build over index_dir: its folder."""
+    from shapely.geometry import box, mapping
+    sys.path.insert(0, os.path.join(cat.ROOT, "pipeline"))
+    import conservation as C
+    feats = [dict(type="Feature", geometry=mapping(g), properties=dict(NaPALIS_ID=n, Type=t, Name=name, Legislation="CONSERVATION_ACT",
+                                                                       Section="S24", Start_Date=0, End_Date=None))
+             for n, t, name, g in [(1, "MARGINAL_STRIP", "Marginal Strip - A Stream", box(20, -10, 30, 40)),
+                                    (2, "RESERVE", "B Reserve", box(840, 500, 900, 540))]]
+    c = tempfile.mkdtemp()
+    C.fetch(c, read=lambda s, now: C.features_to_lands(feats, now) + ("2026-12-04",), now=now)
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()): C.build(os.path.join(index_dir, "index.parquet"), c)
+    return c
+
+
+def test_conservation_land_is_served_searchable_with_its_note_source_and_credit():
+    """Prepared with --conservation: the six columns are served (licence cleared), the class and distances are search
+    conditions (cons_strip_m = 0: parcels beside a marginal strip), the note comes back but is never a condition, each
+    row's sources name DOC with its licence and credit, and `about` lists the credit."""
+    try: d = hazard_index_dir(); cd = conservation_dir(d)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import contextlib, io
+    from prepare_national import prepare
+    out = tempfile.mkdtemp()
+    with contextlib.redirect_stdout(io.StringIO()): prepare(d, out, hazards=dict(conservation=cd))
+    credit = "Contains DOC Public Conservation Land data from the Department of Conservation, licensed CC BY 4.0"
+    for audience in ("public", "internal"):
+        lq = LandQuery(out, audience)
+        assert {"cons_type", "cons_dist_m", "cons_name", "cons_pct", "cons_strip_m", "cons_note"} <= set(lq.columns)
+        v7, v8 = (lq.parcel(i)["rows"][0]["values"] for i in (7, 8))
+        assert v7["cons_type"] == "Marginal strip" and v7["cons_dist_m"] == 0 and v7["cons_strip_m"] == 0 and v7["cons_pct"] == 0
+        assert v7["cons_name"] == "Marginal Strip - A Stream" and "Touches a marginal strip" in v7["cons_note"] and credit in v7["cons_note"]
+        assert v8["cons_type"] == "Reserve" and v8["cons_dist_m"] == 300 and v8["cons_strip_m"] == 658   # to (30, 40)
+        box_ = [0, 0, 1000, 1000]
+        ids = lambda where: [r["unit_id"] for r in lq.search(bbox=box_, where=where)["rows"]]
+        assert ids([dict(column="cons_strip_m", op="=", value=0)]) == [7]
+        assert ids([dict(column="cons_type", op="=", value="Reserve")]) == [8]
+        assert ids([dict(column="cons_dist_m", op="<=", value=100)]) == [7]
+        try: lq.search(bbox=box_, where=[dict(column="cons_note", op="contains", value="strip")]); assert False
+        except QueryError as e: assert "not a search condition: filter on cons_type" in str(e), str(e)
+        p = lq.parcel(7, columns=["cons_type", "cons_note"])
+        (blk,) = p["sources"]["conservation"]["by_block"]["0_0"]
+        assert blk["source"] == "Department of Conservation" and blk["credit"] == credit and blk["fetched"] == "2026-12-05T02:00:00Z"
+        a = lq.about()
+        assert "DOC public conservation land" in a["dataset"]
+        assert ("conservation", "Department of Conservation") in {(c["source"], c["council"]) for c in a["credits"]}
+        assert credit in a["licence_note"] and "Conservation land: " in a["licence_note"]
+        cm = lq.describe_columns()
+        assert cm["cons_type"]["licence_cleared"] and cm["cons_note"]["kind"] == "published" and "never a search condition" in cm["cons_note"]["meaning"]
+
+
+def test_conservation_files_must_hold_every_index_parcel_once_and_match_their_fetch():
+    """National (no districts): a file missing an index parcel (another index), a parcel twice, or a refetch since
+    placing is refused; with tsunami and liquefaction beside it all three join."""
+    try: d = hazard_index_dir(); cd = conservation_dir(d); ts, lq = hazard_dirs(d)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import pandas as pd, shutil
+    def copy(src): t = tempfile.mkdtemp(); shutil.rmtree(t); shutil.copytree(src, t); return t
+    assert refused(d, conservation=cd) is None and refused(d, tsunami=ts, liquefaction=lq, conservation=cd) is None
+    m = refused(hazard_index_dir(extra=True), conservation=cd)
+    assert "is not this index's" in m and "are not the index" in m and "1 of those are not in it" in m, m
+    t = copy(cd); f = os.path.join(t, "parcel_conservation.parquet"); df = pd.read_parquet(f); pd.concat([df, df]).to_parquet(f)
+    assert "appear more than once" in refused(d, conservation=t)
+    t = copy(cd); r = json.load(open(os.path.join(t, "lands.json"))); r["Department of Conservation"]["fetched"] = "2027-01-05T02:00:00Z"
+    json.dump(r, open(os.path.join(t, "lands.json"), "w"))
+    m = refused(d, conservation=t); assert "placed with other fetches" in m and "lands.json" in m and "pipeline/conservation.py build" in m
+
+
+def test_prepare_the_free_publish_and_the_host_take_the_conservation_folder():
+    import subprocess, shutil
+    try: d = hazard_index_dir(); cd = conservation_dir(d)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import pyarrow.parquet as pq
+    out = tempfile.mkdtemp()
+    r = subprocess.run([sys.executable, os.path.join(cat.ROOT, "service", "prepare_national.py"), d, out, "--conservation", cd,
+                        "--conservation-if-present"], capture_output=True, text=True)
+    assert r.returncode == 0 and "conservation: 2 parcels joined" in r.stdout, r.stderr
+    assert "cons_strip_m" in pq.read_schema(os.path.join(out, "units.parquet")).names
+    if shutil.which("git"):
+        t = tempfile.mkdtemp()
+        code, log, cols = run_publish_free(None, nat=d, cons=cd, t=t)
+        assert code == 0 and cols and {"cons_type", "cons_note", "cons_strip_m"} <= set(cols), log
+        code, log, cols = run_publish_free(None, nat=d, cons=cd, t=t)
+        assert code == 0 and cols is None and "nothing changed" in log, log
+        f = os.path.join(cd, "parcel_conservation.parquet"); os.utime(f, (os.path.getmtime(f) + 5,) * 2)   # placed again
+        code, log, cols = run_publish_free(None, nat=d, cons=cd, t=t)
+        assert code == 0 and cols and "cons_type" in cols, log
+        code, log, cols = run_publish_free(None, nat=d)
+        assert code == 0 and "cons_type" not in cols and "warning: no conservation files" in log, log
+    sys.path.insert(0, os.path.join(cat.ROOT, "service", "host"))
+    import start
+    t = tempfile.mkdtemp(); start.OUT = os.path.join(t, "results")
+    assets = {n: "file://" + os.path.join(d, n) for n in ("index.parquet", "provenance.json")}
+    json.dump({}, open(os.path.join(d, "run.json"), "w")); assets["run.json"] = "file://" + os.path.join(d, "run.json")
+    start.prepare_release("national-x", assets, None, None, None, cd)
+    assert " conservation " in open(os.path.join(start.OUT, "TAG.txt")).read()
+    assert LandQuery(start.OUT, "public").parcel(7)["rows"][0]["values"]["cons_type"] == "Marginal strip"
+    assert "LANDQ_CONSERVATION_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
 
 
 if __name__ == "__main__":

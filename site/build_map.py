@@ -91,6 +91,11 @@ MEASURES = [
     # T-134: the councils' liquefaction assessments where published openly (pipeline/liquefaction.py); screening only
     ("liq_class", "Liquefaction vulnerability, council screening (councils publishing it openly; the class covering most of the parcel, over 10%; MBIE/MfE 2017 categories: Possible and Unlikely at Level A (and Auckland's Level B), grades Very low to High above it, Undetermined where the council could not determine it; not site-specific)", "", "Hazards", "cat"),
     ("liq_pct", "Share of the parcel in its liquefaction class (councils publishing it openly)", "%", "Hazards", "lin"),
+    # T-136: DOC's public conservation land, nearest to each parcel (pipeline/conservation.py); indicative boundaries
+    ("cons_type", "Nearest public conservation land, DOC's class (National park, Conservation area, Reserve, Marginal strip, Wildlife area; the one covering most of the parcel where it touches several; indicative boundaries)", "", "Conservation land (DOC)", "cat"),
+    ("cons_dist_m", "Distance to public conservation land (0 where it touches or overlaps the parcel; up to 5 km)", "m", "Conservation land (DOC)", "lin"),
+    ("cons_pct", "Share of the parcel that is public conservation land", "%", "Conservation land (DOC)", "lin"),
+    ("cons_strip_m", "Distance to a marginal strip (land along water kept for conservation and public access; 0 where one touches the parcel; up to 5 km)", "m", "Conservation land (DOC)", "lin"),
     # T-135: walking distance along OpenStreetMap paths and roads (never straight-line), cut at 10 km; ODbL, credited apart
     ("walk_school_m", "Walk to the nearest school (OpenStreetMap paths and roads)", "m", "Walking distance (OpenStreetMap)", "lin"),
     ("walk_bus_stop_m", "Walk to the nearest bus stop (OpenStreetMap)", "m", "Walking distance (OpenStreetMap)", "lin"),
@@ -102,16 +107,21 @@ MEASURES = [
 # measures drawn by category (scale "cat"): their values are one of these, stored as its place in the list (1, 2, ...)
 CATS = {"zone_class": ["residential", "rural", "business", "industrial", "open space", "special purpose", "infrastructure", "other"],
         "tsunami_zone": ["Red", "Orange", "Yellow", "Blue", "Outside"],
-        "liq_class": ["High", "Medium", "Possible", "Low", "Unlikely", "Very low", "Undetermined", "Outside"]}
+        "liq_class": ["High", "Medium", "Possible", "Low", "Unlikely", "Very low", "Undetermined", "Outside"],
+        "cons_type": ["National park", "Conservation area", "Reserve", "Marginal strip", "Wildlife area", "None within 5 km"]}
 # colours of a category measure whose classes have colours of their own (the page's palette otherwise)
 CAT_PAL = {"tsunami_zone": ["#d7301f", "#f28e2b", "#f2d03b", "#3f78c4", "#9b97a8"],   # Outside a neutral slate, never a "safe" green
            # liquefaction: warm for the classes where damage is possible, pale blue-greys for Unlikely and Very low (never
            # a "safe" green: council screening, not site-specific), Undetermined a neutral warm grey (says nothing
            # either way), Outside the same neutral slate as tsunami
-           "liq_class": ["#b2182b", "#ef6548", "#f28e2b", "#f2d03b", "#a6bddb", "#d0d1e6", "#c8c2b4", "#9b97a8"]}
+           "liq_class": ["#b2182b", "#ef6548", "#f28e2b", "#f2d03b", "#a6bddb", "#d0d1e6", "#c8c2b4", "#9b97a8"],
+           # conservation land: greens for the land classes, marginal strips the blue of water (public access along it),
+           # none within 5 km the same neutral slate as tsunami's Outside
+           "cons_type": ["#1b7837", "#5aae61", "#a6dba0", "#2c7fb8", "#80cdc1", "#9b97a8"]}
 # the legend's key for parcels with no value, per category measure
 CAT_NONE = {"zone_class": "No zoning published openly", "tsunami_zone": "No tsunami zones published openly",
-            "liq_class": "Not assessed, or no liquefaction assessment published openly"}
+            "liq_class": "Not assessed, or no liquefaction assessment published openly",
+            "cons_type": "Not placed (no parcel shape)"}
 
 
 def num(key, v):
@@ -119,7 +129,7 @@ def num(key, v):
     if key in CATS: return float(CATS[key].index(v) + 1) if v in CATS[key] else None
     return float(v)
 FIXED = {"ground_mean_m": (0, 200), "slope_p90_deg": (0, 35), "ww_pipe_year": (1950, 2020), "ww_pipe_condition_grade": (1, 5),
-         "water_pct": (0, 100), "flood_area_pct": (0, 100), "coastal_area_pct": (0, 100), "tsunami_zone_pct": (0, 100), "liq_pct": (0, 100), "lidar_coverage_pct": (0, 100), "flat_pct": (0, 100), "steep_pct": (0, 100), "low_lying_pct": (0, 100),
+         "water_pct": (0, 100), "flood_area_pct": (0, 100), "coastal_area_pct": (0, 100), "tsunami_zone_pct": (0, 100), "liq_pct": (0, 100), "cons_pct": (0, 100), "cons_dist_m": (0, 5000), "cons_strip_m": (0, 5000), "lidar_coverage_pct": (0, 100), "flat_pct": (0, 100), "steep_pct": (0, 100), "low_lying_pct": (0, 100),
          "walk_school_m": (0, 3000), "walk_bus_stop_m": (0, 3000), "walk_supermarket_m": (0, 5000), "walk_gp_m": (0, 5000),
          "walk_park_m": (0, 3000), "walk_coast_m": (0, 10000)}
 MKEYS = [m[0] for m in MEASURES]
@@ -153,7 +163,7 @@ COUNCIL_COLS = ["unit_id", "appellation", "parcel_intent", "rep_x", "rep_y"]
 KAPITI_ONLY = []
 # text shown in the panel under a measure: what the zone is and which plan, what the hazard area is (T-38, T-128)
 NOTES = {"zone_class": ["zone", "zone_plan"], "flood_area_pct": ["flood_area"], "coastal_area_pct": ["coastal_area"],
-         "tsunami_zone": ["tsunami_zone_note"], "liq_class": ["liq_note"],
+         "tsunami_zone": ["tsunami_zone_note"], "liq_class": ["liq_note"], "cons_type": ["cons_note"],
          "walk_school_m": ["walk_school_name"], "walk_bus_stop_m": ["walk_bus_stop_name"], "walk_supermarket_m": ["walk_supermarket_name"],
          "walk_gp_m": ["walk_gp_name"], "walk_park_m": ["walk_park_name"]}
 # LQ_AREAS (T-132): the area ladder's parcel_areas.parquet (pipeline/areas.py), joined to the national index by parcel.
@@ -169,6 +179,10 @@ TSUNAMI_COLS = ["tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note"]
 # LQ_LIQUEFACTION (T-134): pipeline/liquefaction.py's parcel_liquefaction.parquet, joined the same way
 LIQUEFACTION = os.environ.get("LQ_LIQUEFACTION")
 LIQ_COLS = ["liq_class", "liq_pct", "liq_note"]
+# LQ_CONSERVATION (T-136): pipeline/conservation.py's parcel_conservation.parquet, joined the same way (cons_name is in
+# the note; the query services carry it as a column of its own)
+CONSERVATION = os.environ.get("LQ_CONSERVATION")
+CONS_COLS = ["cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note"]
 WALK_COLS = [f"walk_{m}_{x}" for m in ["school", "bus_stop", "supermarket", "gp", "park"] for x in ("m", "name")] + ["walk_coast_m"]
 NOTE_FIELDS = [f for fs in NOTES.values() for f in fs]
 PANEL_ONLY = [c for c in AREA_COLS if c not in NOTE_FIELDS]   # shown in the panel, not drawn
@@ -246,7 +260,7 @@ def national_source(nf, joins):
 
 
 def check_joins(nf, joins):
-    """Before the national rows take the columns of the area ladder, walking distances, tsunami zones and liquefaction classes (T-132 review
+    """Before the national rows take the columns of the area ladder, walking distances, tsunami zones, liquefaction classes and conservation land (T-132 review
     finding 12, 4 Dec): a file naming a parcel twice would add rows, and area files made from another build of the index
     (areas.json beside them names it, as prepare_national.py checks) would put stale areas on the map. Either stops the build."""
     con = duckdb.connect()
@@ -275,7 +289,7 @@ def parcels():
     pilot = None
     if NATIONAL:   # the whole country; full rows only for the pilot region (the rest keep what drawing needs)
         pilot = os.path.join(nd, "index.parquet"); nd_run = "the Greater Wellington pilot"; nf = os.path.join(NATIONAL, "index.parquet")
-    joins = [(f, cs) for f, cs in [(AREAS, AREA_COLS), (WALK, WALK_COLS), (TSUNAMI, TSUNAMI_COLS), (LIQUEFACTION, LIQ_COLS)] if NATIONAL and f]
+    joins = [(f, cs) for f, cs in [(AREAS, AREA_COLS), (WALK, WALK_COLS), (TSUNAMI, TSUNAMI_COLS), (LIQUEFACTION, LIQ_COLS), (CONSERVATION, CONS_COLS)] if NATIONAL and f]
     check_joins(nf, joins)
     src = national_source(nf, joins)
     con = duckdb.connect(); rel = con.sql(f"SELECT * FROM {src}"); cols = rel.columns
@@ -305,7 +319,7 @@ def parcels():
             sel = [c for c in ["appellation", "parcel_intent", "address", "territorial_authority"] + [c for c in keep if NATIONAL_AS.get(c, c) in MKEYS or c in NOTE_FIELDS or c in PANEL_ONLY] if c in cols]
             NAT = con.sql(f"SELECT parcel_id, {', '.join(sel)} FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}') ORDER BY parcel_id").df()   # ORDER BY: search files list these rows in this order (4 Dec: two builds differed in 2,938 search files, same rows)
             NAT = NAT.rename(columns=NATIONAL_AS).set_index("parcel_id")
-            for c in AREA_COLS + WALK_COLS + TSUNAMI_COLS + LIQ_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
+            for c in AREA_COLS + WALK_COLS + TSUNAMI_COLS + LIQ_COLS + CONS_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
                 if c not in NAT.columns or NAT[c].dtype.kind == "f": continue   # floats keep NaN: clean_column writes None
                 if str(NAT[c].dtype) in ("str", "string") or NAT[c].dtype == object:   # few distinct names (2.5M rows): each name
                     codes, uniq = NAT[c].factorize()   # a category: codes, not one str object a row (4 Dec: +1.4 GB); missing
