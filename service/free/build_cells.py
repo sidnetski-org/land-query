@@ -2,9 +2,9 @@
 docs/proposals/2026-12-03-free-query-service.md): build_cells.py RESULTS_DIR OUT_DIR.
 
 RESULTS_DIR is prepare_national.py's output (units.parquet, provenance.json, RUN.txt). OUT_DIR gets:
-- cells/<key>.json: CELL_N parcels each, consecutive along a Hilbert curve through their box centres (about 14,500
-  cells); {"cols": [...], "rows": [[...], ...]} with raw stored values (the Worker formats them as landquery.py's
-  _value does), rows ordered by unit_id. A quadtree of up to 700 parcels a cell made a 100 m box in central Auckland
+- cells/<key>.txt: CELL_N parcels each, consecutive along a Hilbert curve through their box centres (about 14,500
+  cells), in write_cell's text format (columns, then a box-and-id prefix and the row's raw stored values a line; the
+  Worker formats values as landquery.py's _value does), rows ordered by unit_id. A quadtree of up to 700 parcels a cell made a 100 m box in central Auckland
   read 1,641 parcels for 30 hits (its cells' parcel boxes stretched to 1.1 km by roads); Hilbert chunks of 150-170
   answered 99-100% of 100-300 m city boxes within the read budget, against 82-95% (sim/chunk_sim.py, review 5 Dec);
 - idx/<gx>_<gy>.json: for each GRID_M square, [key, parcels, xmin, ymin, xmax, ymax] of every cell whose parcels' box
@@ -52,6 +52,19 @@ def hilbert(x, y, order):
     return d
 
 
+def write_cell(path, cols, rows):
+    """A cell as text: the column list (JSON) on the first line, then one parcel a line, "xmin ymin xmax ymax unit_id",
+    a tab, and its row (JSON). The Worker reads the prefix and parses a row only when the parcel can match: 0.9 ms
+    for 1,400 parcels where parsing every row took 4 ms (on the laptop; the free plan allows 10 ms, re-review 5 Dec)."""
+    ix = {c: j for j, c in enumerate(cols)}
+    b = [ix["bbox_xmin"], ix["bbox_ymin"], ix["bbox_xmax"], ix["bbox_ymax"]]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(json.dumps(cols, separators=(",", ":"), ensure_ascii=False) + "\n")
+        for r in rows:
+            pre = " ".join(json.dumps(r[j], allow_nan=False) for j in b) + f" {int(r[ix['unit_id']])}"
+            f.write(pre + "\t" + json.dumps(r, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n")
+
+
 def main(results, out):
     lq = LandQuery(results, audience="public")
     cols = [c for c in dict.fromkeys(["unit_id", "appellation", "block_id", "geometry_source"] + lq.columns)
@@ -87,8 +100,7 @@ def main(results, out):
 
     def flush(key, rows, pb):
         nonlocal seen
-        with open(os.path.join(out, "cells", key + ".json"), "w") as f:
-            json.dump({"cols": cols, "rows": rows}, f, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        write_cell(os.path.join(out, "cells", key + ".txt"), cols, rows)
         index.append([key, len(rows), math.floor(pb[0]), math.floor(pb[1]), math.ceil(pb[2]), math.ceil(pb[3])])
         for r in rows:
             u_, app = int(r[0]), r[1]
@@ -155,7 +167,7 @@ def main(results, out):
     files = [os.path.join(dp, f) for dp, _, fs in os.walk(out) for f in fs]
     big = [f for f in files if os.path.getsize(f) > 24 * 2**20]
     if len(files) >= 19_500 or big: raise SystemExit(f"over the free plan's limits: {len(files)} files, too big: {big[:3]}")
-    sizes = {c[0]: os.path.getsize(os.path.join(out, "cells", c[0] + ".json")) for c in index}
+    sizes = {c[0]: os.path.getsize(os.path.join(out, "cells", c[0] + ".txt")) for c in index}
     fat = [k for k, b in sizes.items() if b > MAX_CELL_BYTES]
     if fat: raise SystemExit(f"cells over {MAX_CELL_BYTES} bytes (too slow to read on the free plan): {fat[:5]}")
     print(f"{n_all} parcels in {len(index)} cells; {len(files)} files ({len(grid)} index squares); largest cell "

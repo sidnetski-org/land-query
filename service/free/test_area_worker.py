@@ -5,6 +5,7 @@ import json, os, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import area_text
+import build_cells  # write_cell: the cell files' text format
 import landquery   # the lists of columns shown with a parcel only, as build_cells.py writes them into meta.json
 
 COLS = ["unit_id", "appellation", "block_id", "geometry_source", "territorial_authority"] + area_text.AREA_COLS + \
@@ -17,7 +18,7 @@ ROWS = [[7, "Lot 1 DP 1", "0_0", None, "Testdale District", "0000001", "100100",
 def assets(with_area=True):
     d = tempfile.mkdtemp()
     for sub in ("cells", "ids", "prov"): os.makedirs(os.path.join(d, sub))
-    json.dump({"cols": COLS, "rows": ROWS}, open(os.path.join(d, "cells", "r.json"), "w"))
+    build_cells.write_cell(os.path.join(d, "cells", "r.txt"), COLS, ROWS)
     json.dump({str(r[0]): "r" for r in ROWS}, open(os.path.join(d, "ids", "0.json"), "w"))
     json.dump({"meshblocks": {"sha256": "mbsha"}, "nzdep": {"file": "nzdep.txt"}}, open(os.path.join(d, "prov", "0_0.json"), "w"))
     cm = {c: {"kind": "published", "meaning": c, "sources": ["parcels"] + (["meshblocks"] if c in area_text.AREA_COLS else []) + (["nzdep"] if c == "nzdep_decile" else []),

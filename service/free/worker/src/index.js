@@ -12,11 +12,11 @@ const OPS = new Map([["=", (a, b) => a === b], ["!=", (a, b) => a !== b], ["<", 
 
 class QueryError extends Error {}
 
-async function asset(env, path) {
+async function asset(env, path, text = false) {
   const r = await env.ASSETS.fetch(new Request("https://assets.local/" + path));
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`asset ${path}: ${r.status}`);
-  return r.json();
+  return text ? r.text() : r.json();
 }
 
 // zlib.crc32, as build_cells.py's name_file
@@ -180,14 +180,23 @@ class Service {
     if (!(offset >= 0 && offset <= MAX_OFFSET)) throw new QueryError(`offset must be between 0 and ${MAX_OFFSET}`);
     // after the request's own checks, so its errors are landquery.py's whatever the area
     if (read > this.maxRead) throw new QueryError(`this area holds too many parcels for the free service (about ${read}; at most ${this.maxRead} can be read in one request): use a smaller bbox`);
+    // cells are text (build_cells.write_cell): the columns, then "xmin ymin xmax ymax unit_id<TAB>row" a parcel. The box
+    // and any unit_id condition are tested on the prefix; only a parcel that passes has its row parsed (re-review 5 Dec)
+    const idConds = conds.filter(k => k.c === "unit_id"), otherConds = conds.filter(k => k.c !== "unit_id");
     const hits = [];
-    for (const cell of await Promise.all(keys.map(k => asset(this.env, `cells/${k}.json`)))) {
-      if (!cell) continue;
-      const ix = Object.fromEntries(cell.cols.map((c, j) => [c, j]));
-      const bx = box && ["bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax"].map(k => ix[k]);
-      for (const r of cell.rows) {
-        if (box && !(r[bx[2]] >= box[0] && r[bx[0]] <= box[2] && r[bx[3]] >= box[1] && r[bx[1]] <= box[3])) continue;
-        if (conds.every(k => k.test(r[ix[k.c]]))) hits.push({ r, ix });
+    for (const text of await Promise.all(keys.map(k => asset(this.env, `cells/${k}.txt`, true)))) {
+      if (!text) continue;
+      let at = text.indexOf("\n");
+      const ix = Object.fromEntries(JSON.parse(text.slice(0, at)).map((c, j) => [c, j]));
+      while (at < text.length - 1) {
+        const end = text.indexOf("\n", at + 1), line = text.slice(at + 1, end < 0 ? text.length : end);
+        at = end < 0 ? text.length : end;
+        const tab = line.indexOf("\t"), p = line.slice(0, tab).split(" ");
+        if (box && !(+p[2] >= box[0] && +p[0] <= box[2] && +p[3] >= box[1] && +p[1] <= box[3])) continue;
+        const uid = +p[4];
+        if (!idConds.every(k => k.test(uid))) continue;
+        const r = JSON.parse(line.slice(tab + 1));
+        if (otherConds.every(k => k.test(r[ix[k.c]]))) hits.push({ r, ix });
       }
     }
     hits.sort((a, b) => a.r[a.ix.unit_id] - b.r[b.ix.unit_id]);
