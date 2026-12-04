@@ -1,0 +1,67 @@
+{
+ "id": 36,
+ "name": "LiquefactionVulnerability",
+ "type": "Feature Layer",
+ "geometryType": "esriGeometryPolygon",
+ "maxRecordCount": 2000,
+ "displayField": "Liq_Cat",
+ "fields": [
+  {
+   "name": "OBJECTID",
+   "type": "esriFieldTypeOID",
+   "alias": "OBJECTID"
+  },
+  {
+   "name": "Liq_Cat",
+   "type": "esriFieldTypeString",
+   "alias": "Liq_Cat",
+   "length": 100
+  },
+  {
+   "name": "Detail",
+   "type": "esriFieldTypeString",
+   "alias": "Detail",
+   "length": 50
+  },
+  {
+   "name": "Study_Date",
+   "type": "esriFieldTypeDate",
+   "alias": "Study_Date",
+   "length": 8
+  },
+  {
+   "name": "Author",
+   "type": "esriFieldTypeString",
+   "alias": "Author",
+   "length": 100
+  },
+  {
+   "name": "Rept_Ref",
+   "type": "esriFieldTypeString",
+   "alias": "Rept_Ref",
+   "length": 100
+  },
+  {
+   "name": "Uncert",
+   "type": "esriFieldTypeString",
+   "alias": "Uncert",
+   "length": 255
+  },
+  {
+   "name": "Notes",
+   "type": "esriFieldTypeString",
+   "alias": "Notes",
+   "length": 255
+  },
+  {
+   "name": "Shape__Area",
+   "type": "esriFieldTypeDouble",
+   "alias": "Shape__Area"
+  },
+  {
+   "name": "Shape__Length",
+   "type": "esriFieldTypeDouble",
+   "alias": "Shape__Length"
+  }
+ ]
+}

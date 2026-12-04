@@ -82,14 +82,16 @@ def test_a_liquefaction_file_naming_a_parcel_twice_stops_the_build():
     except SystemExit as e: assert "more than once" in str(e)
 
 
-def test_the_map_page_credits_tasman_for_liquefaction():
+def test_the_map_page_credits_every_enabled_liquefaction_council():
     page = open(os.path.join(HERE, "map.html"), encoding="utf-8").read()
-    credit = "Contains data from Tasman District Council, licensed under CC BY 4.0"
     sources = page[page.index('id="sources"'):page.index("</section>", page.index('id="sources"'))]
     footer = page[page.index("<footer"):page.index("</footer>")]
-    assert credit in sources and credit in footer and "not site-specific" in sources
+    assert "not site-specific" in sources
     import sys; sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import liquefaction
-    assert any(s["credit"] == credit and s["enabled"] for s in liquefaction.SOURCES)   # the same words in each parcel's note
+    on = [s["credit"] for s in liquefaction.SOURCES if s["enabled"]]   # the same words in each parcel's note
+    assert "Contains data from Tasman District Council, licensed under CC BY 4.0" in on
+    assert "Contains data from Christchurch City Council, licensed under CC BY 4.0" in on
+    for credit in on: assert credit in sources and credit in footer, credit
 
 
 def test_the_page_script_parses():

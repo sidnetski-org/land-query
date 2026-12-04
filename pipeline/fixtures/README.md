@@ -6,3 +6,9 @@
 - `consents/testville_list.csv`: a made-up council consent list for `test_consents.py` (T-136). Every consent, name,
   phone number, street ("Example Street", "Example Road") and district ("Testville") in it is invented; the
   coordinates are a made-up NZTM spot. The applicant and phone columns are there to prove they are never read.
+- `liquefaction/christchurch_sample.geojson`, `liquefaction/christchurch_layer.json`: hand-made in the shape of
+  Christchurch City Council's LiquefactionVulnerability layer (FeatureServer/36: field names Liq_Cat, Detail,
+  Study_Date, Author, Rept_Ref, Uncert, Notes; its labels and LEVEL_A/B/C values, as the chief of staff read them on
+  5 Dec 2026), written without network access. The six 100 m squares are made up and lie in Pegasus Bay, off the coast,
+  so they fall on no real parcel; Rept_Ref, Uncert and Notes are left empty rather than invented. Field lengths in the
+  layer file are guesses.

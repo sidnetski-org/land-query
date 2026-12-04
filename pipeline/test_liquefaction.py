@@ -263,7 +263,7 @@ def test_auckland_is_registered_disabled_with_its_classes_mapped():
     d = tempfile.mkdtemp(); seen = []
     def read(s): seen.append(s["council"]); return fixture_areas()
     L.fetch(d, read=read, now="2026-12-05T02:00:00Z")
-    assert seen == ["Tasman District Council"]
+    assert seen == ["Tasman District Council", "Christchurch City Council"]   # Auckland (off) is not read
 
 
 def test_the_register_has_tasman_cleared_with_its_credit_and_auckland_not_cleared():
@@ -271,8 +271,124 @@ def test_the_register_has_tasman_cleared_with_its_credit_and_auckland_not_cleare
     src, _ = catalogue.load_national()
     for k in ("liq_class", "liq_pct", "liq_note"):
         assert src[k]["licence_cleared"] and TASMAN["credit"] in src[k]["licence"], k
+        assert CCC["credit"] in src[k]["licence"], k
     assert "not a substitute for a geotechnical investigation" in src["liq_class"]["notes"] and "never \"Unlikely\"" in src["liq_class"]["notes"]
     assert not src["liq_auckland"]["licence_cleared"] and "enabled=False" in src["liq_auckland"]["dataset"]
+
+
+# ---- Christchurch: one layer of Level A, B and C areas, the level per polygon (hand-made fixture of its shape) ----
+CCC = next(s for s in L.SOURCES if s["council"] == "Christchurch City Council")
+CX, CY = 1590000, 5185000   # the fixture's made-up origin (fixtures/README.md)
+
+
+def ccc_areas():
+    return L.features_to_areas(json.load(open(os.path.join(FIX, "christchurch_sample.geojson")))["features"], CCC)
+
+
+def ccc_meta():
+    got, dates = ccc_areas()
+    return {CCC["council"]: dict(CCC, fetched="2026-12-05T02:00:00Z", areas=len(got), assessed=[min(dates), max(dates)])}
+
+
+def ccc_place(parcels, districts=None):
+    areas = [(g, CCC["council"], c, lb, lv) for c, lb, g, lv in ccc_areas()[0]]
+    return L.parcel_classes(parcels, districts or ["Christchurch City"] * len(parcels), areas, ccc_meta(), overlap)
+
+
+def sq(dx, dy, w=100, h=100): return box(CX + dx, CY + dy, CX + dx + w, CY + dy + h)
+
+
+def test_christchurch_is_enabled_with_its_layer_licence_credit_and_district():
+    assert CCC["enabled"] is True and CCC["districts"] == ["Christchurch City"]
+    assert CCC["url"] == "https://gis.ccc.govt.nz/server/rest/services/OpenData/LandCharacteristic/FeatureServer/36"
+    assert CCC["licence"] == "CC BY 4.0 (Christchurch City Council Open Data)"
+    assert CCC["credit"] == "Contains data from Christchurch City Council, licensed under CC BY 4.0"
+    assert (CCC["field"], CCC["date_field"], CCC["level_field"], CCC.get("level")) == ("Liq_Cat", "Study_Date", "Detail", None)
+    # the same district name as Christchurch's tsunami zone and zoning sources (the index's territorial_authority)
+    import tsunami, zoning
+    assert any(CCC["districts"] == s["districts"] for s in tsunami.SOURCES if "ccc.govt.nz" in s["url"])
+    assert any(s["district"] == "Christchurch City" for s in zoning.SOURCES if "ccc.govt.nz" in s["url"])
+    layer = json.load(open(os.path.join(FIX, "christchurch_layer.json")))
+    names = [f["name"] for f in layer["fields"]]
+    assert layer["geometryType"] == "esriGeometryPolygon" and CCC["url"].endswith("/FeatureServer/" + str(layer["id"]))
+    assert {CCC["field"], CCC["date_field"], CCC["level_field"]} <= set(names)
+
+
+def test_christchurchs_labels_map_to_the_national_classes_with_each_polygons_level():
+    got, dates = ccc_areas()
+    assert sorted((c, lb, lv[6]) for c, lb, _, lv in got) == [
+        ("High", "High Liquefaction Vulnerability", "B"), ("High", "High Liquefaction Vulnerability", "C"),
+        ("Low", "Low Liquefaction Vulnerability", "C"), ("Medium", "Medium Liquefaction Vulnerability", "B"),
+        ("Possible", "Liquefaction Damage is Possible", "A"), ("Unlikely", "Liquefaction Damage is Unlikely", "A")]
+    assert {lv for *_, lv in got} == {"Level A (basic desktop) assessment", "Level B (calibrated desktop) assessment",
+                                      "Level C (detailed area-wide) assessment"}
+    assert set(dates) == {"2019-11-14"}   # Study_Date, as the NZ calendar date
+
+
+def test_an_unknown_or_missing_level_makes_christchurch_malformed():
+    feats = json.load(open(os.path.join(FIX, "christchurch_sample.geojson")))["features"]
+    bad = json.loads(json.dumps(feats)); bad[0]["properties"]["Detail"] = "LEVEL_D"
+    try: L.features_to_areas(bad, CCC); assert False
+    except RuntimeError as e: assert "LEVEL_D" in str(e)
+    bad = json.loads(json.dumps(feats)); del bad[0]["properties"]["Detail"]
+    try: L.features_to_areas(bad, CCC); assert False
+    except RuntimeError as e: assert "'Detail' not in the layer" in str(e)
+
+
+def test_level_b_and_c_grades_name_the_parcel_and_the_note_names_its_polygons_level():
+    r = ccc_place([sq(10, 10, 80, 80), sq(210, 10, 80, 80), sq(310, 10, 80, 80), sq(10, 110, 80, 80)])
+    assert [x[:2] for x in r] == [("High", 100.0), ("Medium", 100.0), ("Low", 100.0), ("Possible", 100.0)]
+    m = ccc_meta()[CCC["council"]]
+    hi, med, possible = (L.note_text(m, x[2]) for x in (r[0], r[1], r[3]))
+    assert hi.startswith("Christchurch City Council, Liquefaction Vulnerability") and "Level C (detailed area-wide) assessment, dated 2019-11-14" in hi
+    assert "Level B" not in hi and "High Liquefaction Vulnerability (100% of the parcel)" in hi
+    assert "Level B (calibrated desktop) assessment" in med and "Level C" not in med
+    assert "Level A (basic desktop) assessment" in possible and "Liquefaction Damage is Possible (100% of the parcel)" in possible
+    assert "Contains data from Christchurch City Council, licensed under CC BY 4.0" in hi and L.CAVEAT in hi
+
+
+def test_a_parcel_across_level_b_and_c_polygons_names_both_levels():
+    (c, pct, detail), = ccc_place([sq(60, 10, 100, 80)])        # 40% High at Level C, 60% High at Level B
+    assert (c, pct) == ("High", 100.0) and detail["High"][2] == ["Level B (calibrated desktop) assessment", "Level C (detailed area-wide) assessment"]
+    t = L.note_text(ccc_meta()[CCC["council"]], detail)
+    assert "Level B (calibrated desktop) assessment and Level C (detailed area-wide) assessment, dated 2019-11-14" in t
+    (c, _, detail), = ccc_place([sq(160, 10, 100, 80)])         # High (Level B) 40%, Medium (Level B) 60%
+    assert c == "Medium" and L.note_text(ccc_meta()[CCC["council"]], detail).count("Level B") == 1
+
+
+def test_christchurchs_areas_count_only_for_christchurch_parcels():
+    r = ccc_place([sq(10, 10, 80, 80)] * 3, ["Christchurch City", "Selwyn District", "Waimakariri District"])
+    assert r[0][0] == "High" and r[1] == r[2] == (None, None, {})
+
+
+def test_fetch_and_build_keep_christchurchs_levels_beside_tasmans_fixed_level():
+    import pandas as pd
+    d = tempfile.mkdtemp()
+    def read(s): return ccc_areas() if s is CCC else fixture_areas()
+    m = L.fetch(d, read=read, now="2026-12-05T02:00:00Z")
+    assert set(m) == {"Tasman District Council", "Christchurch City Council"}
+    c = m["Christchurch City Council"]
+    assert c["classes"] == {"High": 2, "Medium": 1, "Possible": 1, "Low": 1, "Unlikely": 1} and c["assessed"] == ["2019-11-14", "2019-11-14"]
+    assert c["levels_found"] == {"Level A (basic desktop) assessment": 2, "Level B (calibrated desktop) assessment": 2,
+                                 "Level C (detailed area-wide) assessment": 2} and "levels_found" not in m["Tasman District Council"]
+    # last month's areas read back with their levels (the keep-last path)
+    prev, _ = L.previous(d)
+    assert sorted(x[3] for x in prev["Christchurch City Council"])[0].startswith("Level A") and all(len(x) == 3 for x in prev["Tasman District Council"])
+    idx = os.path.join(d, "index.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2], territorial_authority=["Christchurch City", "Tasman District"],
+                      geometry_wkb=[shapely.to_wkb(sq(310, 10, 80, 80)), shapely.to_wkb(poly("Possible"))])).to_parquet(idx)
+    df = L.build(idx, d)
+    assert list(df["liq_class"]) == ["Low", "Possible"]
+    assert "Level C (detailed area-wide) assessment, dated 2019-11-14" in df["liq_note"][0]
+    assert "Level A (basic desktop) assessment, dated 2021-11-28 to 2021-12-10" in df["liq_note"][1]
+
+
+def test_an_areas_file_from_before_per_polygon_levels_still_reads():
+    import pandas as pd
+    d = first_month(); a = pd.read_parquet(os.path.join(d, "areas.parquet"))
+    a.drop(columns=["level"]).to_parquet(os.path.join(d, "areas.parquet"))
+    prev, _ = L.previous(d)
+    assert len(prev["A council"]) == 3 and all(len(x) == 3 for x in prev["A council"])
 
 
 if __name__ == "__main__":

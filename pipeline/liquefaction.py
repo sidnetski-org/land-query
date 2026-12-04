@@ -15,7 +15,8 @@ Per parcel of a covered district:
              polygon of its layer, water too) covers that much of the parcel; else empty: not assessed. An unassessed
              parcel is never "Unlikely" or "Very low".
   liq_pct    share of the parcel in liq_class (for Outside: in any class)
-  liq_note   council, assessment level and date, the council's label(s) and shares, the credit, and "council-scale
+  liq_note   council, assessment level and date (a source with a level per polygon: the level(s) of the polygons covering
+             the parcel), the council's label(s) and shares, the credit, and "council-scale
              screening, not site-specific; not a substitute for a geotechnical investigation"
 Parcels of districts with no open assessment are not in the file (empty on the map). Only the parcel's own district's
 source counts.
@@ -54,6 +55,8 @@ def national_class(label):
 
 
 # Every source here states CC BY 4.0 on its dataset. enabled=False: registered, not fetched.
+# The assessment level: one for the whole layer (level), or per polygon (level_field, its values named by levels; a value
+# outside levels makes the source malformed, as an unknown label does).
 SOURCES = [
     dict(council="Tasman District Council", districts=["Tasman District"], enabled=True,
          url="https://gispublic.tasman.govt.nz/server/rest/services/OpenData/OpenData_Environment_Hazards/MapServer/8",
@@ -70,6 +73,16 @@ SOURCES = [
          licence="CC BY 4.0 (Auckland Council)",
          credit="Contains data from Auckland Council, licensed under CC BY 4.0",
          note="Auckland Council, Liquefaction Vulnerability Calibrated Assessment"),
+    # Christchurch: geospatial open data is CC BY 4.0 unless stated (as for its tsunami zone in tsunami.py). One layer of
+    # Level A, B and C areas (Tonkin & Taylor, 2019); the level is each polygon's Detail.
+    dict(council="Christchurch City Council", districts=["Christchurch City"], enabled=True,
+         url="https://gis.ccc.govt.nz/server/rest/services/OpenData/LandCharacteristic/FeatureServer/36",
+         field="Liq_Cat", date_field="Study_Date", level=None, level_field="Detail",
+         levels={"LEVEL_A": "Level A (basic desktop) assessment", "LEVEL_B": "Level B (calibrated desktop) assessment",
+                 "LEVEL_C": "Level C (detailed area-wide) assessment"},
+         licence="CC BY 4.0 (Christchurch City Council Open Data)",
+         credit="Contains data from Christchurch City Council, licensed under CC BY 4.0",
+         note="Christchurch City Council, Liquefaction Vulnerability (Tonkin & Taylor, Christchurch liquefaction vulnerability assessment 2019)"),
 ]
 
 
@@ -80,20 +93,26 @@ def nz_date(ms):
 
 
 def features_to_areas(feats, s):
-    """GeoJSON features of a source -> ([(class, label, geometry)], [dates]). Raises on a label outside the scheme or a
-    missing class field (a malformed or misconfigured source)."""
+    """GeoJSON features of a source -> ([(class, label, geometry)], [dates]); a source with a level_field gives
+    (class, label, geometry, level) with the polygon's level named. Raises on a label or level outside the scheme or a
+    missing class or level field (a malformed or misconfigured source)."""
     import hazards
     got, dates = [], []
     for f in feats:
         props = f.get("properties") or {}
-        if s["field"] not in props: raise RuntimeError(f"field {s['field']!r} not in the layer (fields: {sorted(props)})")
+        for k in (s["field"], s.get("level_field")):
+            if k and k not in props: raise RuntimeError(f"field {k!r} not in the layer (fields: {sorted(props)})")
         if not f.get("geometry"): continue
         label = props.get(s["field"]); c = national_class(label)
         if c is None: raise RuntimeError(f"liquefaction label {label!r} is not one of the known categories")
         low = {k.lower(): v for k, v in props.items()}
         g = hazards.polygonal(shape(f["geometry"]), low.get("shape__area") or low.get("shape_area") or low.get("shape.area"))
         if g is None: continue
-        got.append((c, str(label).strip(), g))
+        if s.get("level_field"):
+            lv = props.get(s["level_field"])
+            if lv not in s["levels"]: raise RuntimeError(f"assessment level {lv!r} is not one of {sorted(s['levels'])}")
+            got.append((c, str(label).strip(), g, s["levels"][lv]))
+        else: got.append((c, str(label).strip(), g))
         if s.get("date_field") and props.get(s["date_field"]) is not None: dates.append(nz_date(props[s["date_field"]]))
     return got, dates
 
@@ -108,13 +127,24 @@ def read_source(s):
 
 
 def previous(out):
-    """Last month's areas ({council: [(class, label, geometry)]}) and records from OUT; empty where there are none."""
+    """Last month's areas ({council: [(class, label, geometry[, level])]}) and records from OUT; empty where there are
+    none. A file from before per-polygon levels (no level column) reads as levels not given."""
     ap, jp = os.path.join(out, "areas.parquet"), os.path.join(out, "areas.json")
     if not (os.path.exists(ap) and os.path.exists(jp)): return {}, {}
     meta = json.load(open(jp)); a = pd.read_parquet(ap)
     check_files(a, meta)
-    by = {c: list(zip(g["cls"], g["label"], shapely.from_wkb(g["wkb"].to_numpy()))) for c, g in a.groupby("council")}
+    by = {c: [area_tuple(k, lb, geom, lv) for k, lb, geom, lv in
+              zip(g["cls"], g["label"], shapely.from_wkb(g["wkb"].to_numpy()), levels_of(g))] for c, g in a.groupby("council")}
     return by, meta
+
+
+def levels_of(a):
+    """The level column of an areas frame (None where a row has none, or the file predates the column)."""
+    return [None if v is None or v != v else v for v in a["level"]] if "level" in a.columns else [None] * len(a)
+
+
+def area_tuple(k, lb, g, lv):
+    return (k, lb, g, lv) if lv else (k, lb, g)
 
 
 def check_files(a, meta):
@@ -138,13 +168,13 @@ def fetch(out, sources=SOURCES, read=read_source, now=None):
     from provenance import utc_now
     now = now or utc_now()
     prev, prev_meta = previous(out)
-    rows = dict(council=[], cls=[], label=[], wkb=[]); meta = {}
+    rows = dict(council=[], cls=[], label=[], wkb=[], level=[]); meta = {}
     for s in sources:
         if not s.get("enabled"): continue
         t0 = time.time(); c = s["council"]; old = prev.get(c, [])
         try:
             got, dates = read(s)
-            why = keep_last.shrunk([g for _, _, g in got], [g for _, _, g in old])
+            why = keep_last.shrunk([x[2] for x in got], [x[2] for x in old])
             if why: raise RuntimeError(why)
         except Exception as e:
             rec = keep_last.kept(s, prev_meta.get(c), e, now, "areas") if old else None
@@ -153,14 +183,18 @@ def fetch(out, sources=SOURCES, read=read_source, now=None):
             got, meta[c] = old, rec
             print(c, "KEPT last month's", len(old), "areas:", str(e)[:200], flush=True)
         else:
-            counts = {k: sum(1 for x, _, _ in got if x == k) for k in ORDER + SKIP}
+            counts = {k: sum(1 for x in got if x[0] == k) for k in ORDER + SKIP}
+            lvs = {}
+            for x in got:
+                if len(x) > 3: lvs[x[3]] = lvs.get(x[3], 0) + 1
             meta[c] = dict(s, fetched=now, areas=len(got), classes={k: n for k, n in counts.items() if n and k in ORDER},
                            skipped={k: n for k, n in counts.items() if n and k in SKIP},
-                           labels=sorted({lb for _, lb, _ in got}),
+                           labels=sorted({x[1] for x in got}), **({"levels_found": dict(sorted(lvs.items()))} if lvs else {}),
                            assessed=[min(dates), max(dates)] if dates else None, seconds=round(time.time() - t0))
             print(c, len(got), "areas", meta[c]["classes"], "skipped", meta[c]["skipped"], flush=True)
-        for k, lb, g in got:
+        for k, lb, g, *lv in got:
             rows["council"].append(c); rows["cls"].append(k); rows["label"].append(lb); rows["wkb"].append(shapely.to_wkb(g))
+            rows["level"].append(lv[0] if lv else None)
     if not rows["cls"]: raise RuntimeError("no liquefaction areas could be read")
     os.makedirs(out, exist_ok=True)
     keep_last.replace_together([
@@ -171,27 +205,29 @@ def fetch(out, sources=SOURCES, read=read_source, now=None):
 
 def parcel_classes(parcels, districts, areas, meta, overlap):
     """Per parcel: (class, pct, {class: (pct, labels)}) or (None, None, {}) where its district has no open assessment or
-    the study area does not cover it. areas: [(geometry, council, class, label)]."""
+    the study area does not cover it. areas: [(geometry, council, class, label[, level])]; where a polygon has a level,
+    detail is {class: (pct, labels, levels)} with the levels of that class's polygons covering the parcel."""
     covered = {d: c for c, m in meta.items() if not m.get("failed") for d in m["districts"]}
-    tree = STRtree([g for g, _, _, _ in areas]) if areas else None
+    tree = STRtree([a[0] for a in areas]) if areas else None
     union = lambda ps: shapely.union_all(ps).area if len(ps) > 1 else ps[0].area
     out = []
     for g, own in zip(parcels, districts):
         council = covered.get(own)
         if council is None or g is None or g.is_empty or not g.area > 0: out.append((None, None, {})); continue
-        by_cls, labels, study = {}, {}, []
+        by_cls, labels, levels, study = {}, {}, {}, []
         for i in (tree.query(g) if tree is not None else []):
-            ag, c, k, lb = areas[int(i)]
+            ag, c, k, lb, *lv = areas[int(i)]
             if c != council: continue
             p = overlap(g, ag)
             if p.area <= 0: continue
             study.append(p)
             if k in SKIP: continue
             by_cls.setdefault(k, []).append(p); labels.setdefault(k, set()).add(lb)
+            if lv and lv[0]: levels.setdefault(k, set()).add(lv[0])
         least = min(MIN_SHARE * g.area, MIN_AREA)
         share = {k: union(ps) for k, ps in by_cls.items()}
         pct = lambda a: round(min(100.0, 100.0 * a / g.area), 1)
-        detail = {k: (pct(a), sorted(labels[k])) for k, a in share.items()}
+        detail = {k: (pct(a), sorted(labels[k])) + ((sorted(levels[k]),) if k in levels else ()) for k, a in share.items()}
         pieces = [p for ps in by_cls.values() for p in ps]
         in_any = union(pieces) if pieces else 0.0
         if share and (max(share.values()) >= least or in_any >= least):   # side by side: 6% and 6% name the larger
@@ -205,17 +241,22 @@ def parcel_classes(parcels, districts, areas, meta, overlap):
 
 
 def note_text(m, detail=None):
-    """The side panel's words for a parcel: the council's assessment, its date, the council's label(s) with shares, the
-    credit and the caveat; for areas kept from an earlier month, as of when."""
+    """The side panel's words for a parcel: the council's assessment, its level (a source with a level per polygon: the
+    levels of the polygons in the detail, else "assessment level not stated"), its date, the council's label(s) with
+    shares, the credit and the caveat; for areas kept from an earlier month, as of when."""
     import keep_last
     stale = keep_last.as_of_text(m)
     when = stale if stale else f'fetched {m["fetched"][:10]}'
     a = m.get("assessed")
     dated = (f"dated {a[0]}" if a[0] == a[1] else f"dated {a[0]} to {a[1]}") if a else "date not stated"
-    s = f'{m["note"]}, {m["level"]}, {dated}; {when}. '
+    level = m.get("level")
+    if not level:
+        found = sorted({lv for v in (detail or {}).values() for lv in (v[2] if len(v) > 2 else [])})
+        level = " and ".join(found) if found else "assessment level not stated"
+    s = f'{m["note"]}, {level}, {dated}; {when}. '
     if detail:
-        s += "Council's category: " + "; ".join(f'{", ".join(lbs)} ({p:g}% of the parcel)'
-                                                for _, (p, lbs) in sorted(detail.items(), key=lambda kv: -kv[1][0])) + ". "
+        s += "Council's category: " + "; ".join(f'{", ".join(v[1])} ({v[0]:g}% of the parcel)'
+                                                for _, v in sorted(detail.items(), key=lambda kv: -kv[1][0])) + ". "
     return s + f'{m["credit"]}. {CAVEAT}.'
 
 
@@ -225,7 +266,7 @@ def build(index, out):
     meta = json.load(open(os.path.join(out, "areas.json")))
     a = pd.read_parquet(os.path.join(out, "areas.parquet"))
     check_files(a, meta)   # never build from an areas file and a record of different fetches
-    areas = list(zip(shapely.from_wkb(a["wkb"].to_numpy()), a["council"], a["cls"], a["label"]))
+    areas = list(zip(shapely.from_wkb(a["wkb"].to_numpy()), a["council"], a["cls"], a["label"], levels_of(a)))
     dists = sorted({d for m in meta.values() if not m.get("failed") for d in m["districts"]})
     q = duckdb.sql(f"SELECT parcel_id, territorial_authority, geometry_wkb FROM '{index}' WHERE territorial_authority IN ({', '.join(repr(d) for d in dists)}) ORDER BY parcel_id").df()
     geoms = shapely.from_wkb(np.array([bytes(b) for b in q["geometry_wkb"]], dtype=object))
