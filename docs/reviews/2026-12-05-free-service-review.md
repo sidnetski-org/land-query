@@ -241,3 +241,11 @@ Verdict: not ready to announce — fix 3, 4, 5, 8 and 9, measure CPU (1) and set
   - The test asserts the macron appellation exists and that `ok_box` is set, tolerates an early 413 on the chunked body, and covers negative coordinates, a point on a square's corner and far boxes.
   - `has_class` stays in the message as in Python (no change).
   - GET `/mcp` without the event-stream header returns the notice: a deliberate choice for browsers, since MCP clients ask for the stream.
+
+### Measured on Cloudflare after the fixes (5 Dec, about 03:30)
+
+- **Format:** cells are text lines with a box-and-id prefix, and a row is parsed only when it can match (4.5 times less parsing on the laptop). Each answer is serialised once.
+- **Answers:** central Auckland now gives 10 parcels in a 100 m box, 30 in 200 m, 87 in 300 m, and 173 in 400 m (first 100 rows). The same boxes were all refused before.
+- **CPU per request (`wrangler tail`):** 3 to 10 ms, with no CPU-limit error in about 35 requests. `MAX_READ` stays at 1,400, because 1,200 refused 44% of 400 m boxes.
+- **Margin:** thin. A fixed share (meta, the index squares, decoding the cell text) costs about 4 ms even for a 100 m box. If CPU-limit errors (1102) appear once it is used, lower `max_read` or slim the rows (about 650 bytes a parcel, many empty columns).
+- **Deploys:** deploy.sh's live check rolled back one deploy after a dropped TLS handshake (test_free now retries those), and refused one local build at `max_read` 1,200.
