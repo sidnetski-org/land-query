@@ -374,12 +374,14 @@ async function pickAt(wx, wy, wantId){ const x = wx-OX, y = wy-OY;
 const COUNCIL = {k:'Kāpiti Coast', p:'Porirua', n:'National index'};
 // ---- area (T-132 step 2b): the parcel's SA2, town, district and NZDep2023 decile in plain words, with the credit.
 // The wording is service/area_text.py's (site/test_popup.py runs this part in node and checks both say the same).
-const NZDEP_CAVEAT = "It describes the area's people as a whole, never this parcel or who owns or lives on it.";
-const AREA_CREDIT = 'Areas: Stats NZ, Meshblock Higher Geographies 2023, licensed by Stats NZ for reuse under CC BY 4.0. Deprivation: NZDep2023, University of Otago (Atkinson, Salmond, Crampton, Viggers and Lacey), CC BY 4.0. Licence: creativecommons.org/licenses/by/4.0. Changed by land-query: each parcel takes the values of the meshblock that holds a point inside it.';
+const NZDEP_CAVEAT = "Relative, not absolute. It describes the area, not this parcel or anyone in it.";
+const AREA_CREDIT = "This work is based on Stats NZ's data which are licensed by Stats NZ for reuse under the Creative Commons Attribution 4.0 International licence (https://creativecommons.org/licenses/by/4.0/): Meshblock Higher Geographies 2023. Deprivation: NZDep2023, by Atkinson, Salmond and Crampton, University of Otago, CC BY 4.0 (https://www.otago.ac.nz/wellington/research/groups/research-groups-in-the-department-of-public-health/hirp/socioeconomic-deprivation-indexes). Changed by land-query: land-query placed the areas and the decile on parcels (each parcel takes the values of the meshblock that holds a point inside it), and the plain-language meaning is land-query's.";
 function nzdepDecile(d){ if(d == null || typeof d === 'boolean' || (typeof d === 'string' && !d.trim()) || !Number.isFinite(Number(d))) return null;
   d = Math.trunc(Number(d)); return d >= 1 && d <= 10 ? d : null; }
 function nzdepMeaning(d){ d = nzdepDecile(d); if(d == null) return null;
-  return `Decile ${d} of 10: among the ${d <= 5 ? 10*d + '% least' : 10*(11-d) + '% most'} deprived areas in New Zealand. ${NZDEP_CAVEAT}`; }
+  return `Decile ${d} of 10 (1 least, 10 most deprived): this small area (SA1) ranked against all others in New Zealand; about a tenth of people live in areas of each decile. ${NZDEP_CAVEAT}`; }
+// the credit's web addresses as links (the text stays area_text.NZDEP_CREDIT's; long ones show their site only)
+function linkUrls(html){ return html.replace(/https:\/\/[^\s()<>"]+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u.length > 50 ? new URL(u).hostname.replace(/^www\./, '') : u.replace(/^https:\/\//, '').replace(/\/$/, '')}</a>`); }
 // the panel's Area group (dt/dd pairs as the measures'); empty for a parcel the area ladder has not placed
 function areaItems(r){ const d = nzdepDecile(r.nzdep_decile);
   if(!r.sa2_name && !r.urban_rural_name && d == null) return '';
@@ -388,7 +390,7 @@ function areaItems(r){ const d = nzdepDecile(r.nzdep_decile);
   if(r.urban_rural_name) s += `<dt>Town (Stats NZ urban or rural area)</dt><dd>${esc(r.urban_rural_name)}</dd>`;
   if(r.territorial_authority) s += `<dt>District</dt><dd>${esc(r.territorial_authority)}</dd>`;
   if(d != null) s += `<dt>Deprivation of the immediate area (NZDep2023, by SA1)</dt><dd>${d} of 10</dd><dd class="note">${esc(nzdepMeaning(d))}</dd>`;
-  return s + `<dd class="note">${esc(AREA_CREDIT)}</dd>`; }
+  return s + `<dd class="note">${linkUrls(esc(AREA_CREDIT))}</dd>`; }
 // ---- end area
 
 const details = new Map();

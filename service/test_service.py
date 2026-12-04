@@ -391,7 +391,7 @@ def test_the_parcel_answer_gives_its_area_in_plain_words_with_source_and_licence
     a = row["area"]
     assert (a["sa2"], a["town"], a["nzdep_decile"]) == ("Testvale North", "Testtown", 9)
     assert a["district"] == row["values"]["territorial_authority"]
-    assert a["nzdep_meaning"] == area_text.nzdep_meaning(9) and "20% most deprived" in a["nzdep_meaning"]
+    assert a["nzdep_meaning"] == area_text.nzdep_meaning(9) and "Decile 9 of 10 (1 least, 10 most deprived)" in a["nzdep_meaning"]
     assert a["licence"] == "CC BY 4.0" and "Stats NZ" in a["credit"] and "University of Otago" in a["credit"]
     assert a["sources"] == ["meshblocks", "nzdep"]
     for k in ("meshblocks", "nzdep"):
