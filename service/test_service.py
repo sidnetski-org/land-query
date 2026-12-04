@@ -1532,6 +1532,8 @@ def test_search_takes_a_district_or_region_of_the_ladder_by_name_or_code():
         ids = lambda **kw: [r["unit_id"] for r in q.search(columns=["area_m2"], **kw)["rows"]]
         assert ids(district="Kāpiti Coast District") == [7] == ids(district="047") == ids(region="Wellington Region") == ids(region="09")
         assert ids(district="999") == [8] and ids(region="Area Outside Region") == [8]
+        # Stats NZ's real names have no macrons: macrons and case alone never refuse a name (review 5 Dec regression)
+        assert ids(district="Kapiti Coast District") == [7] == ids(district="kāpiti coast district") == ids(region="wellington region")
         r = q.search(district="047", columns=["area_m2"])
         assert r["scope"] == dict(level="district", code="047", name="Kāpiti Coast District", source="meshblocks") and r["total"] == 1
         # with a box and conditions: all must hold

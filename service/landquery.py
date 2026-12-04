@@ -266,10 +266,14 @@ class LandQuery:
         if v in names: return dict(level=level, code=v, name=names[v])
         hit = [c for c, n in names.items() if n == v]
         if hit: return dict(level=level, code=hit[0], name=v)
+        fold = lambda t: unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower().strip()
+        # Stats NZ's 2023 names have no macrons ("Kapiti Coast District"): a name that differs only in macrons and case
+        # from exactly one name is that one (chief-of-staff review 5 Dec: the real ladder refused "Kāpiti Coast District")
+        same = [c for c, n in names.items() if fold(n) == fold(v)]
+        if len(same) == 1: return dict(level=level, code=same[0], name=names[same[0]])
         other = next(((lv, c) for lv, ns in lad.items() if lv != level for c, n in ns.items() if v in (c, n)), None)
         if other and not v.isdigit():   # codes repeat across levels ("09" is a region and could be a district's too)
             raise QueryError(f"{v!r} is a {other[0]} of the area ladder, not a {level}: give it as {other[0]}")
-        fold = lambda t: unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower().strip()
         by_fold = {}
         for c, n in sorted(names.items()): by_fold.setdefault(fold(n), (c, n))
         f = fold(v)

@@ -68,8 +68,8 @@ OPS = "=, !=, <, <=, >, >=, in, is_null, not_null, contains" + ("" if LQ.nationa
 @mcp.tool(description=("Parcels in an area and/or matching filters. `bbox` is [xmin, ymin, xmax, ymax] in NZTM2000 metres (at most 20 km "
                        f"across). `where` is a list of {{column, op, value}}; ops: {OPS}. Up to 500 rows per call when `columns` names "
                        "20 or fewer columns, else 100 (the response's count says how many came); page with `offset`."
-                       + (" `district` or `region` (one, not both): the area ladder's exact name or code (Stats NZ 2023, e.g. "
-                          "\"Kāpiti Coast District\" or \"047\"; the meshblock holding the parcel's point decides), alone or "
+                       + (" `district` or `region` (one, not both): the area ladder's name or code (Stats NZ 2023, e.g. "
+                          "\"Kapiti Coast District\" or \"043\"; macrons and case do not matter; the meshblock holding the parcel's point decides), alone or "
                           "with `bbox` and `where`; an unknown name is refused with the closest names." if LQ.scope_columns else "")))
 def search(bbox: list[float] | None = None, where: list[dict] | None = None, columns: list[str] | None = None,
            limit: int = 100, offset: int = 0, district: str | None = None, region: str | None = None) -> dict:
