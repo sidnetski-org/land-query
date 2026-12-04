@@ -333,7 +333,7 @@ def test_every_column_defined_in_sources_md_is_published():
     assert not missing, f"defined in SOURCES.md but not in the results: {missing}"
 
 
-def national_fixture(areas=None):
+def national_fixture(areas=None, areas_meta=None):
     """A two-parcel national index built by the real tile code, prepared for the service: its results folder. areas:
     rows for pipeline/areas.py's parcel_areas.parquet (made-up codes and names), prepared in with its areas.json."""
     import pandas as pd
@@ -354,7 +354,8 @@ def national_fixture(areas=None):
         json.dump(dict(meshblocks=dict(url="https://datafinder.stats.govt.nz/layer/111225/", licence="Stats NZ, CC BY 4.0",
                                        sha256="mbsha", fetched="2026-12-03", count=3),
                        nzdep=dict(title="NZDep2023 Index of Deprivation", publisher="University of Otago", licence="CC BY 4.0",
-                                  citation="Atkinson J et al. (2026)", file="nzdep.txt", level="meshblock", areas=3)),
+                                  citation="Atkinson J et al. (2026)", file="nzdep.txt", level="meshblock", areas=3),
+                       **(areas_meta or {})),
                   open(os.path.join(a, "areas.json"), "w"))
     prepare(d, out, a)
     return out
@@ -429,6 +430,20 @@ def test_area_files_naming_a_parcel_twice_are_refused():
     try: national_fixture(rows); assert False, "a parcel twice in the area files must stop the preparation"
     except ImportError as e: print("SKIPPED without the pipeline's packages:", e)
     except SystemExit as e: assert "twice" in str(e)
+
+
+def test_area_files_from_another_build_of_the_index_are_refused():
+    """Review 4 Dec: area files made from an older index were joined silently. areas.json now names its index build;
+    another build stops the preparation, the same build passes, and the parcels the files lack are counted."""
+    try:
+        national_fixture(AREA_ROWS, dict(index_built="2026-11-03", index_commit="old"))
+        assert False, "area files from another build must stop the preparation"
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    except SystemExit as e: assert "rebuild them" in str(e) and "2026-11-03" in str(e)
+    out = national_fixture(AREA_ROWS, dict(index_built="2026-11-16", index_commit="abc"))   # the fixture's own build
+    prov = json.load(open(os.path.join(out, "provenance.json")))
+    assert prov["meshblocks"]["index"] == dict(built="2026-11-16", commit="abc", parcels_lacking=1)   # parcel 8
+    assert LandQuery(out, "public").parcel(7)["rows"][0]["area"]["sa2"] == "Testvale North"
 
 
 def test_the_national_index_is_served_with_its_own_sources_and_columns():
