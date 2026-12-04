@@ -8,7 +8,9 @@ SITE_DIR is the build just published (OUT/site). Checks, against what is live:
   3. sample parcels' detail rows (fixed ones plus a seeded random few) are byte-identical to the build's, and their
      area values (NZDep decile, SA2, town) equal the area ladder's parquet (LQ_AREAS), the pilot area included;
      (regression: 2026-12-03 Porirua parcels lost their SA2 and town); walking distances equal
-     pipeline/walking.py's parquet (LQ_WALK).
+     pipeline/walking.py's parquet (LQ_WALK); tsunami zones and liquefaction classes, shares and notes equal
+     pipeline/tsunami.py's and pipeline/liquefaction.py's parquet files (LQ_TSUNAMI, LQ_LIQUEFACTION; T-134), a
+     parcel missing from the file being empty.
 Prints each failure and exits 1 on any; publish_full.sh then puts the previous page back.
 Fetches use curl (the data worker refuses Python's default client), retrying any error: about 4% of TLS handshakes
 to Cloudflare drop on this network (curl exit 35), which made the first live check fail a good build (3 Dec)."""
@@ -16,6 +18,31 @@ import json, os, random, subprocess, sys
 
 FIXED = [3794867, 7206997, 3705645]   # Porirua pilot (Pukerua Bay), Ashburton rural, Marlborough run
 N_RANDOM = 5
+# T-134: the hazard join files (site/publish_full.sh exports both), their columns as the map's detail rows hold them
+HAZARD_FILES = [("LQ_TSUNAMI", "tsunami", ["tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note"]),
+                ("LQ_LIQUEFACTION", "liquefaction", ["liq_class", "liq_pct", "liq_note"])]
+
+
+def hazard_refs(cols, sample):
+    """[(what, columns, {parcel id: values})] for each hazard file named and present whose columns the map shows; a
+    sample parcel missing from a file is expected empty (the map's join leaves it so)."""
+    out = []
+    for env, what, hcols in HAZARD_FILES:
+        f, use = os.environ.get(env), [c for c in hcols if c in cols]
+        if not (f and os.path.exists(f) and use): continue
+        import duckdb
+        ids = ",".join(str(p) for p in sample)
+        ref = {p: [None] * len(use) for p in sample}
+        for pid, *vals in duckdb.sql(f"SELECT parcel_id, {', '.join(use)} FROM '{f}' WHERE parcel_id IN ({ids})").fetchall():
+            ref[pid] = vals
+        out.append((what, use, ref))
+    return out
+
+
+def same_hazard(c, g, w):
+    """A live value against the file's: shares within the map's rounding (0.1), classes and notes exactly."""
+    if c.endswith("_pct"): return (g is None) == (w is None) and (g is None or abs(g - w) <= 0.051)
+    return g == w
 
 
 def get(url):
@@ -66,6 +93,7 @@ def main(site, site_url="https://landquery.sidnetski.com"):
         ids = ",".join(str(p) for p in sample)
         for pid, *vals in duckdb.sql(f"SELECT parcel_id, {', '.join(wcols)} FROM '{walk}' WHERE parcel_id IN ({ids})").fetchall():
             wref[pid] = vals
+    hrefs = hazard_refs(cols, sample)
     fetched = {}
     for pid in sample:
         f = where[pid]
@@ -82,6 +110,10 @@ def main(site, site_url="https://landquery.sidnetski.com"):
             got = [row[cols.index(c)] for c in wcols]
             if any((g is None) != (w is None) or (g is not None and abs(g - w) > 0.5) for g, w in zip(got, wref[pid])):
                 fails.append(f"parcel {pid}: walking distances {got}, source says {wref[pid]}")
+        for what, use, href in hrefs:
+            got = [row[cols.index(c)] for c in use]
+            if not all(same_hazard(c, g, w) for c, g, w in zip(use, got, href[pid])):
+                fails.append(f"parcel {pid}: {what} values {got}, source says {href[pid]}")
     for m in fails: print("FAIL", m)
     print(f"live check of build {build}: {len(sample)} parcels, {len(fetched)} detail files, "
           f"{'all ok' if not fails else str(len(fails)) + ' failure(s)'}")
