@@ -323,6 +323,58 @@ def test_the_map_links_the_terms_of_use_and_the_build_and_publish_carry_them():
     assert landquery.TERMS_URL.endswith("/terms.html") and "landquery.sidnetski.com" in pub   # the page's address on the site
 
 
+def run_publish_if_changed(missing=(), runs=1):
+    """site/publish_if_changed.sh run as it is, in a stand-in checkout on main matching its origin, with stand-ins for
+    the tests it runs, publish_full.sh and the free service's publish (each notes that it ran). The index's RUN_ID and
+    the areas, walking and tsunami files exist except those named in `missing`. Returns (exit codes, output, notes)."""
+    import subprocess
+    t = tempfile.mkdtemp(); lq, origin, home, data = (os.path.join(t, n) for n in ("lq", "origin.git", "home", "data"))
+    for sub in ("site", "pipeline", "service/free", ".venv/bin"): os.makedirs(os.path.join(lq, sub))
+    os.makedirs(os.path.join(home, ".local/state/claude")); os.makedirs(data)
+    def script(rel, body):
+        f = os.path.join(lq, rel); open(f, "w").write("#!/bin/sh\n" + body + "\n"); os.chmod(f, 0o755)
+    script(".venv/bin/python", f'exec {sys.executable} "$@"')
+    for f in ("test_areas.py", "test_tsunami.py"): open(os.path.join(lq, "pipeline", f), "w").write("")
+    script("site/publish_full.sh", 'echo map >> "$HOME/ran"')
+    script("service/free/publish_free_if_changed.sh", 'echo free >> "$HOME/ran"')
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+    q = dict(check=True, capture_output=True)
+    subprocess.run(git + ["init", "-q", "--bare", origin], **q)
+    subprocess.run(git + ["-C", lq, "init", "-q"], **q); subprocess.run(git + ["-C", lq, "add", "-A"], **q)
+    subprocess.run(git + ["-C", lq, "commit", "-qm", "t"], **q); subprocess.run(git + ["-C", lq, "branch", "-M", "main"], **q)
+    subprocess.run(git + ["-C", lq, "remote", "add", "origin", origin], **q)
+    subprocess.run(git + ["-C", lq, "push", "-q", "origin", "main"], **q)
+    files = dict(index=os.path.join(data, "RUN_ID"), areas=os.path.join(data, "parcel_areas.parquet"),
+                 walk=os.path.join(data, "parcel_walk.parquet"), tsunami=os.path.join(data, "parcel_tsunami.parquet"))
+    for k, f in files.items():
+        if k not in missing: open(f, "w").write("123\n")
+    env = dict(os.environ, HOME=home, LQ=lq, LQ_NATIONAL=data, LQ_AREAS=files["areas"], LQ_WALK=files["walk"],
+               LQ_TSUNAMI=files["tsunami"])
+    codes, out = [], ""
+    for _ in range(runs):
+        r = subprocess.run(["bash", os.path.join(HERE, "publish_if_changed.sh")], env=env, capture_output=True, text=True)
+        codes.append(r.returncode); out += r.stdout + r.stderr
+    ran = open(os.path.join(home, "ran")).read().split() if os.path.exists(os.path.join(home, "ran")) else []
+    return codes, out, ran
+
+
+def test_the_map_publish_goes_on_when_an_input_file_is_missing():
+    """The fingerprint line's stat of a missing file (parcel_tsunami.parquet, say) ended site/publish_if_changed.sh
+    under set -e, with no message and nothing published: the same bug as publish_free_if_changed.sh's (5 Dec). A
+    missing file is now an empty part of the fingerprint, and a second run with nothing changed publishes nothing."""
+    import shutil
+    if not (shutil.which("git") and shutil.which("flock")): print("SKIPPED without git and flock"); return
+    codes, out, ran = run_publish_if_changed()
+    assert codes == [0] and ran == ["map", "free"] and "published: code " in out, out
+    for gone in (("tsunami",), ("walk",), ("areas",), ("index",), ("areas", "walk", "tsunami")):
+        codes, out, ran = run_publish_if_changed(gone, runs=2)
+        assert codes == [0, 0] and ran == ["map", "free"], (gone, codes, out)
+        assert "published: code " in out and "nothing changed since the last publish" in out, (gone, out)
+        line = out[out.index("published: ") + len("published: "):].splitlines()[0]
+        parts = dict((p.strip() + " ").split(" ", 1) for p in line.split(";"))
+        assert all(parts[k].strip() == "" for k in gone) and all(parts[k].strip() for k in parts if k not in gone), (gone, line)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

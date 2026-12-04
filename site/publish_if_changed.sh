@@ -19,12 +19,16 @@ if ! flock -n "$HOME/.local/state/claude/landquery-publish.lock" true; then echo
 [ "$(git branch --show-current)" = main ] || { echo "the clone is on $(git branch --show-current), not main: not publishing"; exit 1; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes in the clone: not publishing"; exit 1; }
 git fetch -q origin && git merge -q --ff-only origin/main
-fp="code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(stat -c %Y "$AREAS" 2>/dev/null); walk $(stat -c %Y "$WALK" 2>/dev/null); tsunami $(stat -c %Y "$TSUNAMI" 2>/dev/null)"
+# what the map is built from; a missing file is an empty part (|| true: a failing stat or cat in the assignment used
+# to stop the script under set -e with no message, as publish_free_if_changed.sh's did before 5 Dec)
+mtime() { stat -c %Y "$1" 2>/dev/null || true; }
+fingerprint() { echo "code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null || true); areas $(mtime "$AREAS"); walk $(mtime "$WALK"); tsunami $(mtime "$TSUNAMI")"; }
+fp=$(fingerprint)
 if [ "${1:-}" != --force ] && [ "$fp" = "$(cat "$STATE" 2>/dev/null)" ]; then echo "nothing changed since the last publish"; exit 0; fi
 ( cd pipeline && "$LQ/.venv/bin/python" test_areas.py >/dev/null && "$LQ/.venv/bin/python" test_tsunami.py >/dev/null ) || { echo "area or tsunami tests failed: not publishing"; exit 1; }
 "$LQ/site/publish_full.sh"
 # the areas file may have been rebuilt by publish_full.sh (a newer index): record what was actually published
-printf '%s\n' "code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(stat -c %Y "$AREAS" 2>/dev/null); walk $(stat -c %Y "$WALK" 2>/dev/null); tsunami $(stat -c %Y "$TSUNAMI" 2>/dev/null)" > "$STATE"
+fingerprint > "$STATE"
 echo "published: $(cat "$STATE")"
 # the free query service, from the same index and area files (its own fingerprint; after the map, never before it)
 "$LQ/service/free/publish_free_if_changed.sh"
