@@ -33,7 +33,7 @@
   four reserves, the Whanganui Inlet marginal strip and the Westhaven wildlife area), properties as read. Outlines
   reaching past the window are cut to it, and coordinates are rounded to 1 cm; the window is in the file
   (`window_epsg2193`). Distances are true only for shapes well inside the window.
-- `tracks/tracks_punakaiki_sample.geojson`: real data, DOC Tracks (Department of Conservation, CC BY 4.0; "Contains DOC
+- `tracks/tracks_punakaiki_sample.geojson` (with DOC's USER_STATUS/SYSTEM_STATUS pairs restored 5 Dec): real data, DOC Tracks (Department of Conservation, CC BY 4.0; "Contains DOC
   Tracks data from the Department of Conservation, licensed CC BY 4.0"; acquired 5 Dec 2026 and may now be out of
   date), from the chief of staff's full copy of 5 Dec 2026 (DOC_Tracks_Open_Data FeatureServer/0, outSR 2193,
   maxAllowableOffset 1). Every track meeting the 10 km window 1460000-1470000 E, 5330000-5340000 N (NZTM2000) at

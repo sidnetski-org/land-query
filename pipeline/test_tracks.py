@@ -23,10 +23,12 @@ def meta(**kw): return dict(T.SOURCE, fetched=NOW, edited="2026-12-04", **kw)
 KEY = {v: k for k, v in T.KEYS.items()}
 
 
-def feat(g, t="Walking Track", name="W", oid=1, key="same", otype="Track Visitor", floc="X-TK01"):
-    return dict(type="Feature", geometry=mapping(g) if g is not None else None, properties=dict(
-        OBJECTID=oid, TechObjectName=name, FlocID=floc, ObjectType=otype, SubObjectType=t,
-        SubObjectTypeKey=KEY.get(t) if key == "same" else key, GISStatusStr="To be Actioned"))
+def feat(g, t="Walking Track", name="W", oid=1, key="same", otype="Track Visitor", floc="X-TK01", status="OPEN", system="CRTE"):
+    p = dict(OBJECTID=oid, TechObjectName=name, FlocID=floc, ObjectType=otype, SubObjectType=t,
+             SubObjectTypeKey=KEY.get(t) if key == "same" else key, GISStatusStr="To be Actioned")
+    if status is not None: p.update(CharName2="USER_STATUS", CharValue2=status)
+    if system is not None: p.update(CharName15="SYSTEM_STATUS", CharValue15=system)
+    return dict(type="Feature", geometry=mapping(g) if g is not None else None, properties=p)
 
 
 def made_up(*feats): return T.Tracks(T.features_to_tracks(list(feats))[0])
@@ -39,7 +41,7 @@ def place(parcels, L): return T.place(np.array(parcels, dtype=object), L)
 
 def test_the_fixtures_types_map_to_the_classes_and_the_wheelchair_walk_is_worded_as_doc_means_it():
     tracks, counts = T.features_to_tracks(fixture_feats())
-    assert counts == dict(left_out=0, type_from_key=0, untyped=0, empty=0) and len(tracks) == 13
+    assert counts == dict(left_out=0, type_from_key=0, untyped=0, empty=0, not_open=0) and len(tracks) == 13
     assert {x["cls"] for x in tracks} == {"Short walk", "Short walk, easy access (wheelchair)", "Walking track", "Great Walk",
                                           "Tramping track", "Route"}
     w = next(x for x in tracks if x["doc_type"] == "Short Walk (disabled)")
@@ -75,13 +77,27 @@ def test_the_fixture_placed_in_bulk():
 
 # ---- the read: types, keys, what is left out, what is malformed ----
 
+def test_only_tracks_doc_records_as_open_are_placed_found_by_field_name():
+    """5 Dec (chief of staff): DOC's USER_STATUS CLSD (131 records), REMD, INIT, a missing status or SYSTEM_STATUS INAC
+    leave the track out, counted; the status is found by its CharName, wherever DOC puts it."""
+    from shapely.geometry import LineString
+    line = LineString([(0, 0), (100, 0)])
+    moved = feat(line, oid=9); pr = moved["properties"]; pr.pop("CharName2"); pr.pop("CharValue2"); pr.update(CharName7="USER_STATUS", CharValue7="OPEN")
+    tracks, counts = T.features_to_tracks([feat(line, oid=1), feat(line, oid=2, status="CLSD"), feat(line, oid=3, status="REMD"),
+                                           feat(line, oid=4, status="INIT"), feat(line, oid=5, status=None),
+                                           feat(line, oid=6, system="INAC"), feat(line, oid=7, system=None), moved])
+    assert [x["oid"] for x in tracks] == [1, 7, 9] and counts["not_open"] == 5, (tracks, counts)
+    real = json.load(open(os.path.join(HERE, "fixtures", "tracks", "tracks_punakaiki_sample.geojson")))["features"]
+    assert all(any(k.startswith("CharName") for k in f["properties"]) for f in real)   # the fixture keeps DOC's status pairs
+
+
 def test_pavement_is_left_out_and_counted_and_an_empty_type_takes_its_key():
     tracks, counts = T.features_to_tracks([
         feat(LineString([(0, 0), (10, 0)]), t="Pavement", name="School Path", oid=1),
         feat(LineString([(0, 10), (10, 10)]), t=None, key="TRAVI-ESTR", name=None, oid=2),
         feat(LineString([(0, 20), (10, 20)]), t=None, key=None, oid=3),
         feat(None, oid=4), feat(LineString([(0, 30), (10, 30)]), t="Cycle Track", oid=5)])
-    assert counts == dict(left_out=1, type_from_key=1, untyped=1, empty=1)
+    assert counts == dict(left_out=1, type_from_key=1, untyped=1, empty=1, not_open=0)
     assert [(x["oid"], x["cls"], x["name"]) for x in tracks] == [(2, "Easy tramping track", None), (5, "Cycle track", "W")]
 
 

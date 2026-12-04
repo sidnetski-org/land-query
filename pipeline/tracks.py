@@ -9,6 +9,8 @@ DOC's SubObjectType, read as a class (legend order: DOC's grading, easiest first
   accessible short walks: its web category says "Easy access (wheelchair)"; never "closed" or "disabled"); Walking Track
   Walking track; Great Walk Great Walk; Easy Tramping Track Easy tramping track; Tramping Track Tramping track; Route
   Route; Cycle Track Cycle track (9 in Dec 2026: Old Coach Road sections and a mountain bike track, visitor tracks).
+  Only tracks whose DOC USER_STATUS is OPEN (SYSTEM_STATUS not INAC) are placed; CLSD, REMD, INIT or none: left out,
+  counted (not_open). OPEN is DOC's asset record, not a promise the track is open today.
   Pavement is left out and counted: 10 paved paths at DOC visitor centres and villages ("School Path", "DOC Admin Path",
   "YHA Path"), footpaths rather than visitor tracks; naming one a parcel's nearest DOC track would mislead.
   An empty SubObjectType (4 records in Dec 2026, also without a name) takes the type DOC's SubObjectTypeKey names (each
@@ -53,6 +55,18 @@ KEYS = {"TRAVI-SHWA": "Short Walk", "TRAVI-SHWD": "Short Walk (disabled)", "TRAV
         "TRAVI-GRWA": "Great Walk", "TRAVI-ESTR": "Easy Tramping Track", "TRAVI-TRTR": "Tramping Track",
         "TRAVI-ROUT": "Route", "TRAVI-CYCL": "Cycle Track", "TRAVI-PAVE": "Pavement"}
 OBJECT_TYPES = {"Track Visitor", None}
+# DOC's record status, in the CharName/CharValue pairs (found by name, never by position): only a track whose
+# USER_STATUS is OPEN, and whose SYSTEM_STATUS is not INAC (inactive), is placed. CLSD, REMD, INIT and any other value,
+# or none, are left out and counted (chief of staff, 5 Dec: naming a closed or removed track as a parcel's nearest would
+# mislead). OPEN is DOC's asset record, not a promise the track is open today: the caveat stays.
+PLACED_STATUS = "OPEN"
+
+
+def status_of(p, name):
+    """The value DOC pairs with CharName<i> == name, or None."""
+    for i in range(1, 21):
+        if p.get(f"CharName{i}") == name: return p.get(f"CharValue{i}")
+    return None
 TOUCH = 3.0        # metres: a track this close to the parcel's boundary is at the parcel (distance 0)
 MAX_VERTICES = 256  # long track lines are cut into runs of at most this many points for the nearest search
 CHUNK = 200_000    # parcels read and placed at a time (memory)
@@ -77,7 +91,7 @@ def features_to_tracks(feats):
     by OBJECTID; counts: left_out (Pavement), type_from_key (empty SubObjectType, typed by its key), untyped (neither,
     left out), empty (no line). Raises on an unknown type, key or ObjectType, a missing field or a shape that is not
     a line (a malformed or changed layer)."""
-    tracks = []; counts = dict(left_out=0, type_from_key=0, untyped=0, empty=0)
+    tracks = []; counts = dict(left_out=0, type_from_key=0, untyped=0, empty=0, not_open=0)
     for f in feats:
         p = f.get("properties") or {}
         for k in FIELDS:
@@ -90,6 +104,8 @@ def features_to_tracks(feats):
             t = KEYS[key]; counts["type_from_key"] += 1
         if t not in TYPES and t not in LEFT_OUT: raise RuntimeError(f"DOC SubObjectType {t!r} is not one of {sorted(TYPES) + sorted(LEFT_OUT)}")
         if t in LEFT_OUT: counts["left_out"] += 1; continue
+        if status_of(p, "USER_STATUS") != PLACED_STATUS or status_of(p, "SYSTEM_STATUS") == "INAC":
+            counts["not_open"] += 1; continue
         g = shape(f["geometry"]) if f.get("geometry") else None
         if g is not None and g.geom_type not in ("LineString", "MultiLineString"):
             raise RuntimeError(f"a {g.geom_type} in a track layer (OBJECTID {p['OBJECTID']})")
