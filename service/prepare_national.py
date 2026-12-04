@@ -20,7 +20,9 @@ holding neither is skipped with a warning and the service answers without area c
 areas.json does not describe or that name another build of the index, still stop the preparation (T-132, 5 Dec).
 
 --tsunami DIR, --liquefaction DIR (optional, T-134), --conservation DIR (optional, T-139, pipeline/conservation.py's
-folder: parcel_conservation.parquet, build.json, lands.json; national, so its file must hold every parcel of the index): pipeline/tsunami.py's and pipeline/liquefaction.py's folders
+folder: parcel_conservation.parquet, build.json, lands.json; national, so its file must hold every parcel of the index),
+--tracks DIR (optional, T-139, pipeline/tracks.py's folder: parcel_tracks.parquet, build.json, tracks.json; national
+the same way): pipeline/tsunami.py's and pipeline/liquefaction.py's folders
 (parcel_tsunami.parquet or parcel_liquefaction.parquet, build.json, and zones.json or areas.json). Their columns
 (HAZARD_COLS) are joined by parcel id like the area columns, and each becomes a provenance entry (`tsunami`,
 `liquefaction`) naming every council source with its licence, credit and fetch date, per tile for the tiles it covers.
@@ -52,6 +54,11 @@ HAZARDS = {
                          national=True,
                          cols={"cons_type": "string", "cons_dist_m": "double", "cons_name": "string", "cons_pct": "double",
                                "cons_strip_m": "double", "cons_note": "string"}),
+    # T-139: DOC's tracks, national the same way (pipeline/tracks.py's folder: parcel_tracks.parquet, build.json,
+    # tracks.json); the map's short track_note_map is not served
+    "tracks": dict(file="parcel_tracks.parquet", record="tracks.json", builder="pipeline/tracks.py", label="DOC tracks",
+                   national=True,
+                   cols={"track_type": "string", "track_dist_m": "double", "track_name": "string", "track_note": "string"}),
 }
 HAZARD_COLS = [c for h in HAZARDS.values() for c in h["cols"]]
 
@@ -338,7 +345,8 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000, hazards=None):
 
 
 USAGE = ("prepare_national.py INDEX_DIR OUT_DIR [AREAS_DIR [--areas-if-present]] [--tsunami DIR [--tsunami-if-present]] "
-         "[--liquefaction DIR [--liquefaction-if-present]] [--conservation DIR [--conservation-if-present]]")
+         "[--liquefaction DIR [--liquefaction-if-present]] [--conservation DIR [--conservation-if-present]] "
+         "[--tracks DIR [--tracks-if-present]]")
 
 
 def main(argv):
