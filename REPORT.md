@@ -1,40 +1,42 @@
-# REPORT: T-134 follow-up, the monthly hazard refetch never loses zones (worker session, 4 Dec 2026)
+# REPORT: T-134 follow-ups, previous hazards for the national build and a SOURCES row for tsunami (worker session, 4–5 Dec 2026)
 
-Branch `worker/20261204-2238`. Code only, no network, no deploys. `build_map.py` was not touched.
+Branch `worker/20261204-2338`, fast-forwarded onto `worker/20261204-2238` (its parent was this branch's start), so it holds T-134 and these commits on top. Code and docs only: no network, no deploys, workflow not run or turned on. `build_map.py` was not touched.
 
-## What I did (commits)
-- `398e0aa` **New `pipeline/keep_last.py`; changes to `tsunami.py`.**
-  - `tsunami.py fetch OUT` now checks each region against last month's zones in OUT. Four cases count as a bad read: the read fails, it yields no areas, it holds a zone value outside the scheme, or it has shrunk under 50% of last month's areas by count or by total area.
-  - A region with a bad read keeps last month's zones. `zones.json` marks it `stale` with `since`, `last_tried` and `reason`. It keeps the date the zones were really read (`fetched`).
-  - Each parcel's `tsunami_zone_note` then says "as of <date>: the source could not be read correctly since …". `build.json` lists the stale regions.
-  - A region with nothing to keep fails as before: empty, never "Outside".
-  - The network read is split out (`read_source`), so tests can pass in a made-up reader.
-  - Files are written to temporary names and moved into place only after every region is settled. This applies to `zones.parquet` and `zones.json`, and to `parcel_tsunami.parquet` and `build.json`.
-  - `build`, and the next `fetch`, refuse a zones file and record whose per-region counts disagree.
-- `1eae23e` **`hazards.fetch_all` (council flood and coastal areas).**
-  - Each council source follows the same rule.
-  - Last month's files come from `prev=`, else `$LQ_HAZARDS_PREV`, else OUT.
-  - `hazard_columns` adds "(as of <date> …)" to a stale source's `flood_area`/`coastal_area` label. That label is the text the map and the query service show.
-  - `bulk.py`'s manifest lists stale sources.
-- `ee08b86` **`publish_full.sh`.** Before, tsunami parcels were placed again only when the national index was newer. A monthly zones refetch, and its "as of" text, would not have reached the map until the next index. They are now placed again when `zones.json` is newer, too.
-- `e12838f` **Docs.** The SOURCES.md hazards row, a section in the tsunami proposal, and the T-134 board entry.
+## What changed
+1. **`national.yml`, bulk job: new step "Last release's hazard areas"**, after `pip install` and before `bulk.py`.
+   - It runs `gh release view` / `gh release download` (latest release of `${{ github.repository }}`, `GH_TOKEN` = workflow token, patterns `hazards.parquet` and `hazards.json`) into `$GITHUB_WORKSPACE/prev-hazards`. That folder sits outside `bulk/`, so it is never uploaded.
+   - On success it sets `LQ_HAZARDS_PREV` (the folder) and `LQ_HAZARDS_PREV_FROM` ("release TAG of REPO") through `$GITHUB_ENV`.
+   - It goes on without them (first run) in three cases: no release, a failed download (for example, no matching assets), or a missing or empty file. It prints a `::warning::` with the reason and sets `LQ_HAZARDS_PREV_FROM=none (reason)`. The step itself never fails.
+   - Nothing else in the workflow changed.
+2. **The manifest records it.** `hazards.previous_from()` returns `LQ_HAZARDS_PREV_FROM`, else "folder <LQ_HAZARDS_PREV>", else "none (LQ_HAZARDS_PREV not set)". `bulk.py` writes it as `manifest["hazards"]["previous"]`.
+3. **SOURCES.md, "Register: national index": a row for `tsunami_zone`, `tsunami_zone_pct` and `tsunami_zone_note`**, after `hazards` and in the same style. It covers:
+   - the four sources in `tsunami.py` `SOURCES` (Wairarapa, Marlborough, Nelson Tasman, Christchurch) and each licence as recorded there (Wairarapa CC BY 3.0 NZ, the others CC BY 4.0);
+   - the monthly refetch from the laptop, with stale regions kept and marked "as of";
+   - the 10% / 1,000 m² rule, Outside versus empty, and own district only;
+   - the regions held back or left out on licence.
+4. **TASKS.md:** the T-134 progress note is updated.
 
 ## How I checked it
-I used `/usr/local/lib/claude-worker/venv-landquery/bin/python -m pytest`. All suites pass: pipeline 177, service 47, site 30.
+Python: `/usr/local/lib/claude-worker/venv-landquery/bin/python -m pytest`. All pass: **pipeline 181** (177 + 4 new), **service 47**, **site 30**. `python3 test_national.py` without pytest, as the share job runs it, still passes; the new tests sit below its `__main__` runner, like the other T-134 tests, and need no pytest import.
 
-New tests, all on made-up fixtures with no network:
-- **Tsunami.** The source fails; returns empty; is malformed; returns half (by count, and by area); is changed but valid (accepted); two sources with one failing.
-- **Stale dates.** A second failure keeps the first stale date, and a recovery clears it. With nothing to keep, the source fails as before. If every source fails, nothing is written.
-- **Crash and file checks.** A crash midway leaves last month's files byte for byte. Mismatched files are refused. The note and the build say "as of". Exactly half is accepted.
-- **Hazards.** Fail, empty, halved and changed-but-valid; previous files from another folder, with the "as of" label; nothing to keep.
-- **Publish script.** The test runs the script's own condition against files with set times.
-
-16 of the new tests fail on the old `tsunami.py`/`hazards.py`, and the publish test fails on the old script.
+The new tests are in `pipeline/test_national.py`:
+- **Step order.** `test_national_workflow_fetches_last_release_hazards_before_bulk` reads the bulk job's steps and checks the order pip install < this step < `bulk.py` < upload. It also checks the token and repository, that the folder is outside `bulk/`, and that no other job touches `LQ_HAZARDS_PREV`.
+  - The venv has no YAML parser (no pyyaml or ruamel), and I can't install one, so the steps are read by indentation. If PyYAML is installed, the test also parses the whole file and checks that both readings agree.
+  - Mutation check: with the step moved after `bulk.py`, the test fails.
+- **The step's own shell script**, run with a stand-in `gh`:
+  - a release with both files sets `LQ_HAZARDS_PREV`;
+  - no release, no matching assets, or one file missing: no `LQ_HAZARDS_PREV`, a warning, and the reason in `LQ_HAZARDS_PREV_FROM`.
+- **`fetch_all` from the environment.** `test_fetch_all_keeps_a_failing_source_from_LQ_HAZARDS_PREV`: with `LQ_HAZARDS_PREV` pointing at a fixture folder of last month's files, a failing source is kept (stale, with its old date and count) and the other source is fresh. Without the folder the source fails as before. It also checks `previous_from()`.
 
 ## Needs lead
-1. **The national build gets no previous hazards.** It runs `bulk.py ../bulk` on Actions in a fresh folder, so `hazards.fetch_all` has no last month to keep. A failed council source there still drops that month, and the D-27 index comparison is the only guard. To close this, `national.yml` needs a step that downloads the last release's `hazards.parquet`/`hazards.json` and sets `LQ_HAZARDS_PREV`. That is a CI change against the private data repo, which I could not test here.
-2. **Where the monthly refetch runs.** Nothing in the repo runs `tsunami.py fetch` monthly; I assume a timer on the laptop does. It must keep using the same OUT folder (`~/work/projects/land-query-tsunami`), because that is where last month's zones are read from.
-3. **`survey/council_layers.json` does not exist in this repo.** It is the output of `council_survey.py`. The sources actually fetched are the `SOURCES` lists in `tsunami.py` and `hazards.py`, and those are what this work covers.
-4. **No SOURCES.md row for the national tsunami columns.** SOURCES.md has no register row for `tsunami_zone`, `tsunami_zone_pct` or `tsunami_zone_note`. I left this alone; it is outside this goal.
-5. **A count drop can hide a valid change.** If a council merges many polygons into a few, the read is held stale under the "features" half of the rule, even though it is valid. It is visible as `stale` with its reason, and needs a person to accept it: delete the region's entry in `zones.json` and its rows, or refetch into an empty folder.
-6. **Practices README not checked.** AGENTS.md asks for the ai-working-practices README and CHANGELOG to be read. I could not, with no network.
+1. **No release holds `hazards.parquet`/`hazards.json` yet, so this step will always take the "none" path.**
+   - `national.yml` publishes no releases. It leaves only artifacts: `bulk`, which holds the hazards files but is kept 2 days, and `national-index`, kept 30 days.
+   - Releases are made on the laptop by `service/laptop/national_publish.sh`, in the **private** `sidnetski/land-query-data`, with only `index.parquet`, `provenance.json` and `run.json`.
+   - The public repo's workflow token cannot read another, private repo's releases.
+   - To make the step useful, the lead or owner should choose one of these:
+     - (a) Have `national_publish.sh` also attach the run's hazards files to a release that the workflow token can read. That means a release in the public `sidnetski/land-query`; the data is CC BY council data, but it is publishing, so it needs a yes.
+     - (b) Point the step at `sidnetski/land-query-data` with a secret token that can read it (an account and secret change).
+     - (c) Instead, upload a small `hazards` artifact from the bulk job with 90-day retention, and download it from the last successful run (`actions: read` is already granted). No secrets and no releases, but it changes the step from "release" to "artifact".
+   - I recommend (c). I did not do it because the brief said releases and "workflow otherwise unchanged".
+2. **Monthly tsunami refetch.** The repo still has nothing that runs `tsunami.py fetch` monthly. The SOURCES row states the lead's description ("refetched monthly from the laptop"). Please confirm that the laptop timer exists and uses `~/work/projects/land-query-tsunami`.
+3. **Practices README/CHANGELOG** (AGENTS.md) not checked: no network.
