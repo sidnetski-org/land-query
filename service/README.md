@@ -33,7 +33,7 @@ claude mcp add land-query --env LANDQ_RESULTS=$PWD/service/results --env LANDQ_A
 | --- | --- |
 | `about` | Dataset, run and commit, audience, licence notes |
 | `columns` | Each column's kind, meaning, sources, fit flag, licence status and whether it is served |
-| `parcel` | One parcel by LINZ parcel id or exact appellation |
+| `parcel` | One parcel by LINZ parcel id or exact appellation; on the national index prepared with the area files (`prepare_national.py INDEX OUT AREAS_DIR`, T-132), each row also has `area`: SA2, town, district and NZDep2023 decile in plain words, with the source and licence |
 | `search` | Parcels in a bounding box (NZTM2000, at most 20 km across) and/or matching filters; up to 500 rows per call |
 | `query` | Q1 to Q5 with their SQL, rows and provenance |
 

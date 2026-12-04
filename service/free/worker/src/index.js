@@ -63,7 +63,10 @@ class Service {
       where = [{ column: "appellation", op: "=", value: a }];
     }
     if (keys.length > MAX_CELLS) keys = keys.slice(0, MAX_CELLS);   // 'Crown Land': the first cells' parcels (total says so)
-    return this._search(keys, null, where, columns, 20, 0, keys.length >= MAX_CELLS);
+    const out = await this._search(keys, null, where, columns, 20, 0, keys.length >= MAX_CELLS);
+    // the parcel's area in plain words, with its credit (T-132), as service/area_text.py's area_summary
+    for (const r of out.rows) { const a = areaSummary(r.values, this.meta.area); if (a) r.area = a; }
+    return out;
   }
 
   async search(bbox, where, columns, limit = 100, offset = 0) {
@@ -159,6 +162,15 @@ class Service {
   }
 }
 
+// service/area_text.py's area_summary, with its wording from meta.json (build_cells.py)
+function areaSummary(v, A) {
+  if (!A || !["sa2_name", "urban_rural_name", "nzdep_decile"].some(c => v[c] != null)) return null;
+  const d = v.nzdep_decile ?? null;
+  return { sa2: v.sa2_name ?? null, town: v.urban_rural_name ?? null, district: v.territorial_authority ?? null,
+    nzdep_decile: d, nzdep_meaning: d == null ? null : (A.meanings[String(d)] ?? null),
+    sources: d == null ? ["meshblocks"] : ["meshblocks", "nzdep"], licence: A.licence, credit: A.credit };
+}
+
 // DuckDB compares a number column with a number, and text with text; a mismatch there is an error, here no match
 function cmp(f, x, v) { return typeof x === typeof v ? f(x, v) : false; }
 function whole(v) {
@@ -177,7 +189,7 @@ const TOOLS = [
   { name: "about", description: "What the data is, which build it comes from, the audience mode and licence notes.", inputSchema: { type: "object", properties: {} } },
   { name: "columns", description: "Columns with their kind, meaning, sources, fit-for-parcel flag, licence status and whether they are served. Optional `contains` filters by name or meaning.",
     inputSchema: { type: "object", properties: { contains: { type: ["string", "null"] } } } },
-  { name: "parcel", description: "Parcels by LINZ parcel id (`unit_id`: at most one) or by appellation (for example 'Lot 2 DP 58242'; matched exactly, case and spaces included; one appellation can name many parcels, such as 'Crown Land', and the first 20 are returned with the total), with every served column and its provenance. `columns` limits the columns returned.",
+  { name: "parcel", description: "Parcels by LINZ parcel id (`unit_id`: at most one) or by appellation (for example 'Lot 2 DP 58242'; matched exactly, case and spaces included; one appellation can name many parcels, such as 'Crown Land', and the first 20 are returned with the total), with every served column and its provenance. `columns` limits the columns returned. Where the area columns are served, each parcel also has `area`: its SA2, town, district and NZDep2023 decile in plain words, with the source and licence.",
     inputSchema: { type: "object", properties: { unit_id: { type: ["integer", "null"] }, appellation: { type: ["string", "null"] }, columns: { type: ["array", "null"], items: { type: "string" } } } } },
   { name: "search", description: `Parcels in an area matching filters. \`bbox\` is [xmin, ymin, xmax, ymax] in NZTM2000 metres, required here (at most 20 km across, and at most ${MAX_CELLS} map cells of about 300 parcels: a few km in towns). \`where\` is a list of {column, op, value}; ops: =, !=, <, <=, >, >=, in, is_null, not_null, contains. Up to 500 rows per call when \`columns\` names 20 or fewer columns, else 100 (the response's count says how many came); page with \`offset\`.`,
     inputSchema: { type: "object", required: ["bbox"], properties: { bbox: { type: "array", items: { type: "number" } }, where: { type: ["array", "null"], items: { type: "object" } },

@@ -333,8 +333,9 @@ def test_every_column_defined_in_sources_md_is_published():
     assert not missing, f"defined in SOURCES.md but not in the results: {missing}"
 
 
-def national_fixture():
-    """A two-parcel national index built by the real tile code, prepared for the service: its results folder."""
+def national_fixture(areas=None):
+    """A two-parcel national index built by the real tile code, prepared for the service: its results folder. areas:
+    rows for pipeline/areas.py's parcel_areas.parquet (made-up codes and names), prepared in with its areas.json."""
     import pandas as pd
     from shapely.geometry import box
     sys.path.insert(0, os.path.join(cat.ROOT, "pipeline"))
@@ -346,8 +347,88 @@ def national_fixture():
     pd.DataFrame(list(rows.values())).assign(titles="T1").to_parquet(os.path.join(d, "index.parquet"))
     json.dump(dict(tiles=[dict(tile=[0.0, 0.0, 40000.0, 40000.0], parcels=dict(url="https://example/parcels", fetched="2026-11-16", features=2))],
                    built="2026-11-16", commit="abc"), open(os.path.join(d, "provenance.json"), "w"))
-    prepare(d, out)
+    a = None
+    if areas is not None:
+        a = tempfile.mkdtemp()
+        pd.DataFrame(areas).to_parquet(os.path.join(a, "parcel_areas.parquet"))
+        json.dump(dict(meshblocks=dict(url="https://datafinder.stats.govt.nz/layer/111225/", licence="Stats NZ, CC BY 4.0",
+                                       sha256="mbsha", fetched="2026-12-03", count=3),
+                       nzdep=dict(title="NZDep2023 Index of Deprivation", publisher="University of Otago", licence="CC BY 4.0",
+                                  citation="Atkinson J et al. (2026)", file="nzdep.txt", level="meshblock", areas=3)),
+                  open(os.path.join(a, "areas.json"), "w"))
+    prepare(d, out, a)
     return out
+
+
+AREA_ROWS = dict(parcel_id=[7, 99], mb2023=["0000001", "0000002"], sa2_2023=["100100", "100200"], sa2_name=["Testvale North", "Elsewhere"],
+                 urban_rural_name=["Testtown", "Other rural Test"], nzdep_decile=[9, 2], placed_by=["inside", "inside"], ta_name=["A", "B"])
+
+
+def test_the_parcel_answer_gives_its_area_in_plain_words_with_source_and_licence():
+    """T-132 step 2b: prepared with the area files, the service serves the area columns, and each parcel row carries
+    `area` (SA2, town, district, NZDep2023 decile and what it means, credit); the sources say where they come from and
+    under which licence. Parcel 8 is missing from the area files: its columns are empty and it has no `area`."""
+    try: out = national_fixture(AREA_ROWS)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import area_text
+    q = LandQuery(out, "public")
+    assert set(area_text.AREA_COLS) <= set(q.columns) and not q.withheld   # cleared: both sources CC BY 4.0
+    r = q.parcel(7)
+    row = r["rows"][0]
+    assert row["values"]["sa2_name"] == "Testvale North" and row["values"]["nzdep_decile"] == 9
+    a = row["area"]
+    assert (a["sa2"], a["town"], a["nzdep_decile"]) == ("Testvale North", "Testtown", 9)
+    assert a["district"] == row["values"]["territorial_authority"]
+    assert a["nzdep_meaning"] == area_text.nzdep_meaning(9) and "20% most deprived" in a["nzdep_meaning"]
+    assert a["licence"] == "CC BY 4.0" and "Stats NZ" in a["credit"] and "University of Otago" in a["credit"]
+    assert a["sources"] == ["meshblocks", "nzdep"]
+    for k in ("meshblocks", "nzdep"):
+        s = r["sources"][k]
+        assert s["licence_status"] == "dataset licence" and "CC BY 4.0" in s["licence"], s
+        assert s["by_block"]["0_0"], s
+    assert r["sources"]["meshblocks"]["by_block"]["0_0"]["sha256"] == "mbsha"
+    assert r["columns"]["nzdep_decile"]["sources"] == ["parcels", "meshblocks", "nzdep"]
+    assert "University of Otago" in q.about()["licence_note"] and "Stats NZ" in q.about()["licence_note"]
+    assert "NZDep2023" in q.about()["dataset"]
+    r8 = q.parcel(8)["rows"][0]
+    assert r8["values"]["sa2_name"] is None and r8["values"]["nzdep_decile"] is None and "area" not in r8
+    # a parcel asked for with only some columns: the summary from those, never values it was not asked for
+    a = q.parcel(7, columns=["nzdep_decile"])["rows"][0]["area"]
+    assert a["nzdep_decile"] == 9 and a["sa2"] is None and a["district"] is None
+    assert "area" not in q.parcel(7, columns=["area_m2"])["rows"][0]
+    # the area columns can be searched on like any other
+    assert q.search(bbox=[0, 0, 600, 600], where=[dict(column="nzdep_decile", op=">=", value=8)])["total"] == 1
+
+
+def test_without_the_area_files_the_parcel_answer_has_no_area():
+    try: out = national_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    q = LandQuery(out, "public")
+    assert "nzdep_decile" not in q.all_columns and "area" not in q.parcel(7)["rows"][0]
+    assert "meshblocks" not in q.parcel(7)["sources"] and "University of Otago" not in q.about()["licence_note"]
+
+
+def test_area_files_built_without_nzdep_give_names_and_no_decile():
+    rows = {k: v for k, v in AREA_ROWS.items() if k != "nzdep_decile"}
+    try: out = national_fixture(rows)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    a = LandQuery(out, "public").parcel(7)["rows"][0]["area"]
+    assert a["sa2"] == "Testvale North" and a["nzdep_decile"] is None and a["nzdep_meaning"] is None and a["sources"] == ["meshblocks"]
+
+
+def test_the_free_worker_gives_the_same_area_summary():
+    """free/test_area_worker.py (node, hand-made assets): run here too, so the national build's check covers it."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "free"))
+    import test_area_worker as W
+    for name, f in vars(W).items():
+        if name.startswith("test_"): f()
+
+
+def test_area_files_naming_a_parcel_twice_are_refused():
+    rows = {k: v + v[:1] for k, v in AREA_ROWS.items()}
+    try: national_fixture(rows); assert False, "a parcel twice in the area files must stop the preparation"
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e)
+    except SystemExit as e: assert "twice" in str(e)
 
 
 def test_the_national_index_is_served_with_its_own_sources_and_columns():
