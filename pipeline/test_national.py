@@ -779,3 +779,126 @@ def test_hazard_refetch_reads_last_month_from_another_folder_and_labels_kept_are
 def test_hazard_refetch_with_nothing_to_keep_fails_the_source_as_before(tmp_path):
     m = _hz_month(str(tmp_path), dict(HZ1, A=RuntimeError("down")), "2026-11-03T00:00:00Z")
     assert m["A|flood"]["failed"] and not m["B|flood"].get("failed")
+
+
+# T-134 follow-up: national.yml fetches the last release's hazard areas before bulk.py, for keep_last
+
+WORKFLOW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "national.yml")
+
+
+def _job_steps(path, job):
+    """The steps of one job of a workflow, read by indentation (the test venv has no YAML parser): [dict(name, uses,
+    run, text)], in order. With PyYAML installed the whole file is also parsed and must agree."""
+    lines = open(path).read().split("\n")
+    i = lines.index("jobs:"); i = lines.index(f"  {job}:", i)
+    end = next((k for k in range(i + 1, len(lines)) if lines[k][:3].strip() and not lines[k].startswith("   ")), len(lines))
+    s = lines.index("    steps:", i, end)
+    steps, cur = [], None
+    for ln in lines[s + 1:end]:
+        if ln.startswith("      - "): cur = [ln[8:]]; steps.append(cur)
+        elif cur is not None and (ln.startswith("        ") or not ln.strip()): cur.append(ln[8:])
+        elif ln.strip() and not ln.strip().startswith("#"): break
+    out = []
+    for body in steps:
+        text = "\n".join(body); d = dict(text=text, name=None, uses=None, run=None)
+        for k, ln in enumerate(body):
+            for key in ("name", "uses"):
+                if ln.startswith(key + ":"): d[key] = ln.split(":", 1)[1].strip()
+            if ln.startswith("run:"):
+                first = ln[4:].strip()
+                d["run"] = "\n".join(b[2:] for b in body[k + 1:] if b.startswith("  ") or not b.strip()).strip() + "\n" if first == "|" else first
+        out.append(d)
+    try:
+        import yaml
+    except ImportError:
+        return out
+    parsed = yaml.safe_load(open(path))["jobs"][job]["steps"]
+    assert [(p.get("name"), p.get("uses"), p.get("run")) for p in parsed] == [(d["name"], d["uses"], d["run"]) for d in out]
+    return out
+
+
+def _prev_step(steps):
+    found = [k for k, st in enumerate(steps) if st["run"] and "LQ_HAZARDS_PREV=" in st["run"]]
+    assert len(found) == 1, "one step sets LQ_HAZARDS_PREV"
+    return found[0]
+
+
+def test_national_workflow_fetches_last_release_hazards_before_bulk():
+    steps = _job_steps(WORKFLOW, "bulk")
+    k = _prev_step(steps)
+    bulk = next(j for j, st in enumerate(steps) if st["run"] and "bulk.py" in st["run"])
+    pip = next(j for j, st in enumerate(steps) if st["run"] and "pip install" in st["run"])
+    upload = next(j for j, st in enumerate(steps) if (st["uses"] or "").startswith("actions/upload-artifact"))
+    assert pip < k < bulk < upload, (pip, k, bulk, upload)
+    st = steps[k]
+    assert "gh release download" in st["run"] and "hazards.parquet" in st["run"] and "hazards.json" in st["run"]
+    assert "${{ github.token }}" in st["text"] and "GH_TOKEN" in st["text"] and "${{ github.repository }}" in st["text"]
+    assert "continue-on-error" not in st["text"]   # the step itself never fails: it says why and goes on
+    assert "$GITHUB_WORKSPACE/prev-hazards" in st["run"]   # outside bulk/, which is uploaded
+    # only the bulk job fetches; nothing else in the workflow changes for it
+    for job in ("share", "merge", "districts"):
+        assert not any("LQ_HAZARDS_PREV" in (s["run"] or "") for s in _job_steps(WORKFLOW, job))
+
+
+def _run_prev_step(tmp_path, gh_body):
+    """Run the workflow step's own script with a stand-in for gh: the lines it adds to $GITHUB_ENV, and its log."""
+    import subprocess
+    script = _job_steps(WORKFLOW, "bulk")[_prev_step(_job_steps(WORKFLOW, "bulk"))]["run"]
+    bin_ = tmp_path / "bin"; bin_.mkdir(); ws = tmp_path / "ws"; ws.mkdir(); env_file = tmp_path / "env"; env_file.write_text("")
+    (bin_ / "gh").write_text("#!/usr/bin/env bash\n" + gh_body); (bin_ / "gh").chmod(0o755)
+    env = dict(os.environ, PATH=f"{bin_}:{os.environ['PATH']}", GITHUB_ENV=str(env_file), GITHUB_WORKSPACE=str(ws),
+               GH_TOKEN="t", REPO="owner/land-query")
+    r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return dict(l.split("=", 1) for l in env_file.read_text().splitlines()), r.stdout, ws / "prev-hazards"
+
+
+GH_OK = """case "$1 $2" in
+  "release view") echo national-2026-11-03-1;;
+  "release download") d=${@: -1}; echo PAR > "$d/hazards.parquet"; echo '{}' > "$d/hazards.json";;
+esac
+"""
+
+
+def test_prev_hazards_step_sets_the_folder_when_the_release_has_them(tmp_path):
+    env, log, d = _run_prev_step(tmp_path, GH_OK)
+    assert env["LQ_HAZARDS_PREV"] == str(d) and (d / "hazards.parquet").exists()
+    assert env["LQ_HAZARDS_PREV_FROM"] == "release national-2026-11-03-1 of owner/land-query"
+
+
+def test_prev_hazards_step_goes_on_without_them_and_says_why(tmp_path):
+    cases = [('echo "release not found" >&2; exit 1\n', "no release"),
+             ('[ "$2" = view ] && { echo t1; exit 0; }; echo "no assets match the file pattern" >&2; exit 1\n', "no assets match"),
+             ('[ "$2" = view ] && { echo t1; exit 0; }; echo PAR > "${@: -1}/hazards.parquet"\n', "lacks hazards.parquet or hazards.json")]
+    for n, (body, word) in enumerate(cases):
+        (tmp_path / str(n)).mkdir()
+        env, log, _ = _run_prev_step(tmp_path / str(n), body)
+        assert "LQ_HAZARDS_PREV" not in env and env["LQ_HAZARDS_PREV_FROM"].startswith("none (") and word in env["LQ_HAZARDS_PREV_FROM"], env
+        assert "::warning::no previous hazard areas" in log
+
+
+def _last_release_hazards(tmp_path):
+    """A fixture folder as the workflow step leaves it: last month's hazards.parquet and hazards.json."""
+    d = str(tmp_path / "prev-hazards"); _hz_month(d, HZ1, "2026-11-03T00:00:00Z")
+    return d
+
+
+def test_fetch_all_keeps_a_failing_source_from_LQ_HAZARDS_PREV(tmp_path, monkeypatch):
+    import hazards as H
+    last_release_hazards = _last_release_hazards(tmp_path)
+    monkeypatch.setenv("LQ_HAZARDS_PREV", last_release_hazards); monkeypatch.delenv("LQ_HAZARDS_PREV_FROM", raising=False)
+    def read(s):
+        if s["district"] == "A": raise RuntimeError("HTTP 503")
+        return HZ1[s["district"]]
+    new = str(tmp_path / "bulk")
+    m = H.fetch_all(new, _hz_src("A", "B"), read=read, now="2026-12-03T00:00:00Z")   # no prev=: from the environment
+    assert m["A|flood"]["stale"]["reason"] == "HTTP 503" and m["A|flood"]["fetched"].startswith("2026-11-03") and m["A|flood"]["features"] == 2
+    assert not m["B|flood"].get("stale") and len(H.load(os.path.join(new, "hazards.parquet"))) == 3
+    assert H.previous_from() == f"folder {last_release_hazards}"
+    monkeypatch.setenv("LQ_HAZARDS_PREV_FROM", "release national-2026-11-03-1 of o/r")
+    assert H.previous_from() == "release national-2026-11-03-1 of o/r"
+    monkeypatch.delenv("LQ_HAZARDS_PREV"); monkeypatch.setenv("LQ_HAZARDS_PREV_FROM", "none (no release)")
+    m = H.fetch_all(str(tmp_path / "bulk2"), _hz_src("A", "B"), read=read, now="2026-12-03T00:00:00Z")
+    assert m["A|flood"]["failed"] and H.previous_from() == "none (no release)"
+    monkeypatch.delenv("LQ_HAZARDS_PREV_FROM")
+    assert H.previous_from().startswith("none")

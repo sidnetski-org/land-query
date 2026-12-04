@@ -114,6 +114,13 @@ def previous(prev):
     return by, meta
 
 
+def previous_from():
+    """Where last month's areas come from, for the build manifest: $LQ_HAZARDS_PREV_FROM as national.yml sets it (a
+    release, or none and why), else the folder in $LQ_HAZARDS_PREV, else none (a first run keeps nothing)."""
+    prev = os.environ.get("LQ_HAZARDS_PREV")
+    return os.environ.get("LQ_HAZARDS_PREV_FROM") or (f"folder {prev}" if prev else "none (LQ_HAZARDS_PREV not set)")
+
+
 def fetch_all(out, sources=SOURCES, read=read_source, now=None, prev=None):
     """Download every source to OUT/hazards.parquet and describe them in OUT/hazards.json. A source that cannot be
     read, yields no areas or has shrunk under half of last month's areas (keep_last.SHRINK) keeps last month's areas
