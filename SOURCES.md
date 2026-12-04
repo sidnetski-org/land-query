@@ -195,7 +195,7 @@ islands, so their height columns are empty; nor do LINZ's building outlines reac
 | `block_id` | derived | In the query service: the 40 km tile the parcel was built in, named by its south-west corner (NZTM2000) |
 | `bbox_*` | derived | In the query service: the corners of the box around the parcel, NZTM2000 metres |
 | `mb2023`, `sa2_2023`, `sa2_name`, `urban_rural_name` | published | In the query service, when prepared with the area files (T-132): Stats NZ's 2023 meshblock and SA2 holding the parcel's point, the SA2's name (roughly a suburb) and the urban/rural area (a town, or "Other rural ..."). The parcel answer also gives them in plain words as `area`, with the district and the credit |
-| `nzdep_decile` | published | In the query service, as above: NZDep2023 decile of the parcel's meshblock, 1 (least deprived tenth of areas in New Zealand) to 10 (most). It describes the area's people as a whole, never the parcel's owner or occupants; a rank, never averaged |
+| `nzdep_decile` | published | In the query service, as above: NZDep2023 decile of the parcel's meshblock, 1 (least deprived tenth of areas in New Zealand) to 10 (most). It describes the area's people as a whole, never the parcel's owner or occupants; a rank, never averaged. Shown with each parcel, never a search condition (no listing addresses by deprivation; review finding 6, 4 Dec) |
 
 ## Area ladder (T-132)
 

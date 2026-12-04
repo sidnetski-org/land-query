@@ -18,6 +18,9 @@ MAX_ROWS = 500
 MAX_ROWS_ALL_COLUMNS = 100   # without a `columns` list, fewer rows: a full row is about 2.4 KB of JSON (T-52)
 MAX_CONDITIONS = 20
 MAX_IN_VALUES = 1000         # across all `in` conditions
+# shown with a parcel, never a search condition: filtering on it would list addresses by how deprived their
+# neighbourhood is (T-132 review finding 6, 4 Dec; decided by Sid as the reversible, safer choice)
+NOT_FILTERABLE = {"nzdep_decile"}
 MAX_OFFSET = 100_000
 MAX_BBOX_M = 20_000          # a box at most 20 km across (T-59: promised, now enforced)
 WIDE_COLUMNS = 20            # asking for more columns than this counts as asking for all of them
@@ -237,6 +240,7 @@ class LandQuery:
         if isinstance(v, float) and not math.isfinite(v): raise QueryError("values must be finite numbers")
         if c not in self.all_columns: raise QueryError(f"unknown column {c!r}")
         if c in self.withheld: raise QueryError(f"{c} is withheld in public mode, so it cannot be filtered on ({self._why(c)})")
+        if c in NOT_FILTERABLE: raise QueryError(f"{c} is shown with each parcel but cannot be a search condition: it describes the neighbourhood, and searching by it would list addresses by deprivation")
         q = f'"{c}"'
         if op in OPS: return f"{q} {OPS[op]} ?", [v]
         if op == "in":

@@ -397,8 +397,8 @@ def test_the_parcel_answer_gives_its_area_in_plain_words_with_source_and_licence
     a = q.parcel(7, columns=["nzdep_decile"])["rows"][0]["area"]
     assert a["nzdep_decile"] == 9 and a["sa2"] is None and a["district"] is None
     assert "area" not in q.parcel(7, columns=["area_m2"])["rows"][0]
-    # the area columns can be searched on like any other
-    assert q.search(bbox=[0, 0, 600, 600], where=[dict(column="nzdep_decile", op=">=", value=8)])["total"] == 1
+    # the area columns can be searched on like any other, except the decile
+    assert q.search(bbox=[0, 0, 600, 600], where=[dict(column="sa2_name", op="=", value="Testvale North")])["total"] == 1   # the decile itself is never a condition (finding 6)
 
 
 def test_without_the_area_files_the_parcel_answer_has_no_area():
@@ -430,6 +430,19 @@ def test_area_files_naming_a_parcel_twice_are_refused():
     try: national_fixture(rows); assert False, "a parcel twice in the area files must stop the preparation"
     except ImportError as e: print("SKIPPED without the pipeline's packages:", e)
     except SystemExit as e: assert "twice" in str(e)
+
+
+def test_the_decile_is_shown_but_never_a_search_condition():
+    """T-132 review finding 6 (4 Dec): searching by nzdep_decile would list addresses by how deprived their
+    neighbourhood is. It stays in each parcel's answer; as a condition it is refused, in both audiences."""
+    try: out = national_fixture(AREA_ROWS)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    for audience in ("public", "internal"):
+        lq = LandQuery(out, audience)
+        assert lq.parcel(7)["rows"][0]["area"]["nzdep_decile"] is not None
+        for cond in (dict(column="nzdep_decile", op="=", value=9), dict(column="nzdep_decile", op="not_null")):
+            try: lq.search(where=[cond]); assert False, f"{cond} must be refused"
+            except QueryError as e: assert "cannot be a search condition" in str(e)
 
 
 def test_area_files_from_another_build_of_the_index_are_refused():
