@@ -1,167 +1,219 @@
-# REPORT: DOC tracks per parcel (T-139, the tracks half of "conservation land and tracks") (worker session, 5 Dec 2026)
+# REPORT: condition search by district or region, and CSV export (T-136 step 2) (worker session, 5 Dec 2026)
 
-Branch `worker/20261205-0919`. The goal: add DOC tracks beside the live conservation land layer, built the same way:
-- a monthly fetch with keep_last;
-- a join file;
-- a short map note and a group note;
-- the query services, check_live and publish fingerprints;
-- tests.
+Branch `worker/20261205-0946`. The goal (proposal `docs/proposals/2026-12-04-first-paying-customer.md`, "Smallest
+sellable version", step 2): search parcels in a district or region by conditions, and download the list with sources,
+dates and notices. Code only, on what the national index already has.
 
-No network was used. Nothing was fetched, published, deployed or installed. The layer was read only from the chief of
-staff's copy, `/home/worker/data/tracks-2026-12-05.geojson`. The conservation land columns are unchanged.
+No network was used. Nothing was fetched, published, deployed or installed.
 
-## What was built
-**`pipeline/tracks.py`** (new; 21 tests in `pipeline/test_tracks.py`; a real 10 km fixture at Punakaiki, 13 tracks of
-six types, in `pipeline/fixtures/tracks/`). It has its own folder, join file and `build.json`. `prepare_national.py`
-and the map read a fixed `build.json` beside each join file, and a separate folder means a bad tracks read can never
-hold back conservation land.
+**The real national results are not on this machine.** `~/work/projects/land-query-national` (LQ_NATIONAL) and the
+free service's prepared results do not exist here. The timings below come from a 2.47M-parcel stand-in with the real
+column schema (see "Timings"). The lead asked for timings on the real national results; that run is listed under
+"Needs lead".
 
-**`fetch OUT`** reads DOC_Tracks_Open_Data FeatureServer/0 (outSR 2193, maxAllowableOffset 1) into `tracks.parquet`
-and `tracks.json`. Last month's is kept, marked stale with "as of", when the read:
-- fails;
-- is not a polyline layer;
-- has an item record whose `licenseInfo` no longer says "Creative Commons Attribution 4.0 International" (the licence
-  is checked in the item, not the layer description);
-- has an item titled "deprecated";
-- reads empty;
-- has an unknown SubObjectType, SubObjectTypeKey or ObjectType, a missing field, or a non-line shape;
-- shrinks under half by count or by total length.
+## What changed
 
-A first fetch that fails writes nothing.
+### 1. Scope: `search(district=…, region=…)`
+- **Where the codes come from.** `pipeline/areas.py` already writes each parcel's 2023 district and region (`ta2023`,
+  `ta_name`, `regc2023`, `region_name`) into `parcel_areas.parquet`. `prepare_national.py` now joins them into
+  `units.parquet` beside the area columns, but only when the area files have all four.
+- **Scope only.** `landquery.py` keeps these four columns out of `all_columns`, `columns`, `describe_columns`, `about`,
+  search and parcel rows, and conditions. So:
+  - current callers get the same answers as before;
+  - the free Worker's build (`build_cells.py` reads `lq.columns`) gets no new columns, and a test checks this.
+  - Districts already have a served column, `territorial_authority` (the official boundary, then addresses and
+    localities), and its meaning is unchanged.
+- **Matching.** `district` or `region` (one, not both) must exactly match the ladder's code (`"047"`) or name
+  (`"Kāpiti Coast District"`). The meshblock holding the parcel's point decides. The scope can be combined with `bbox`
+  and `where`; all of them must hold.
+- **Refusals:**
+  - An unknown name is refused with up to 5 close matches. For suggestions only, macrons and case are set aside, so
+    `"Kapiti"` suggests `"Kāpiti Coast District" (047)`.
+  - A name from the other level is refused with a pointer: "'Wellington Region' is a region of the area ladder, not a
+    district: give it as region".
+  - Results without the ladder (older area files, no area files, a council's results) get a clear message pointing to
+    `prepare_national.py INDEX OUT AREAS_DIR` and to `territorial_authority`.
+- **The answer.** A scoped search's answer has `scope: {level, code, name, source: "meshblocks"}`. An unscoped answer
+  has no new key.
+- **Limits.** Every existing limit applies unchanged: rows per call, offset cap, one query at a time, the
+  `QUERY_SECONDS` deadline, condition and `in` limits, and the 20 km bbox. The box and condition checks moved into a
+  shared `_where`, used by both search and export, with the same messages in the same order.
+- **Ladder lookup.** The list of districts and regions is read once, on the first scoped call (0.07–0.09 s at 2.47M
+  parcels), under the lock and deadline like every query.
 
-**`build INDEX OUT`** places every parcel and writes `parcel_tracks.parquet` and `build.json` (counts, the tracks
-record, index build, sha256, the fetch used).
+### 2. Export: `service/export.py`
+There are three entry points:
+- **Function:** `export.export(lq, columns, where, district, region, bbox, offset)`;
+- **MCP tool:** `export`;
+- **CLI:** `cd service && python -m export RESULTS OUT.csv --columns … [--district … | --region …] [--where JSON]
+  [--bbox …] [--offset N]`. It writes `OUT.csv` and `OUT.csv.txt`, each written to a temporary file and then renamed.
 
-**Columns.**
+**CSV** (RFC 4180, UTF-8):
+- `unit_id, appellation, block_id`, then the chosen columns (required, at most 60), ordered by `unit_id`;
+- an empty cell means unknown;
+- lists and objects are JSON with sorted keys;
+- whole-number floats print as integers.
 
-| Column | Meaning |
-| --- | --- |
-| `track_type` | DOC's type as a class |
-| `track_dist_m` | Straight-line distance, never a walking distance: 0 where a track crosses the parcel or is within 3 m; empty past 5 km, with `track_type` "None within 5 km" |
-| `track_name` | DOC's asset name, kept as written (often abbreviated) |
-| `track_note` | The services' note: track(s), DOC type and asset id (FlocID), distance; layer edit date, "acquired from DOC on <date>; it may now be out of date", the credit, "DOC's asset record, not track status: check doc.govt.nz before going" |
-| `track_note_map` | The map's short note: "Name (class), N m" or "Name (class), at the parcel" (up to 3, "and N more") |
+**Sidecar** (plain text):
+- the rows it holds and the total, and the next offset if there is more;
+- the CSV's sha256 (ties the pair together);
+- the query as canonical JSON;
+- the scope (level, name, code, how it is decided);
+- the data's build (RUN.txt, index built date and commit);
+- **Notices:**
+  - always: "Information only, not advice; check the district plan and the title" with the estimates/no-warranty
+    words and the terms URL;
+  - always: what an empty value means;
+  - for the columns chosen only: the map's caveats for zoning, flood and coastal areas, tsunami, liquefaction,
+    conservation land and DOC tracks. The tracks caveat includes the date the data was acquired and "may now be out
+    of date", which DOC's licence asks for.
+- **Columns:** kind, meaning, sources and fit for each column;
+- **Sources:** short name, licence and the fetch dates of the tiles the rows come from. For the hazard and DOC
+  sources, each council or DOC source that has parcels in those tiles, with its own licence;
+- **Credits (each once):** LINZ once for all LINZ sources, Stats NZ once for districts and meshblocks, each council
+  or DOC credit once.
 
-**Classes: my decisions.**
-- **"Short Walk (disabled)"** becomes "Short walk, easy access (wheelchair)". DOC's own web category says "Easy access
-  (wheelchair)", and the words "disabled", "closed" and "open" appear in no class or caveat (a test checks this).
-- **Pavement (10)** is left out and counted. These are paved paths at visitor centres and villages ("School Path",
-  "DOC Admin Path", "YHA Path"); naming one as the nearest DOC track would mislead.
-- **Cycle Track (9)** is kept. These are visitor tracks for bikes (Old Coach Road sections, Hokonui MTB).
-- **Empty type (4)** takes the type its SubObjectTypeKey names. All 4 have a key (they become 2 walking, 1 tramping, 1
-  easy tramping). A record with neither type nor key would be left out and counted.
-- **Order.** The eight classes fill the map shader's 8 colours, so "None within 5 km" is drawn as no value, with its
-  own legend words. The order (easiest first, then cycle) also breaks ties.
+**Public rules in both audiences**, even internal:
+- only licence-cleared columns that are served publicly;
+- `PUBLIC_EXCLUDE` columns (title references, title types) are refused by name;
+- no condition on a withheld or never-public column;
+- the decile and the meshblock code are refused as a column ("never in a search or an export") and as a condition
+  (landquery's existing refusal);
+- no personal data: titles never reach `units.parquet`, and owner fields are not in the index.
 
-**Wired in like conservation land:**
-- **Query services.** `prepare_national.py --tracks DIR [--tracks-if-present]`, national: the file must hold every
-  index parcel, and a stale or mismatched file is refused. `track_note` is note-only. The provenance key `tracks` names
-  DOC with its licence, credit and acquisition date; `about`, the credits and the dataset list name DOC tracks.
-  Register rows are in SOURCES.md and the catalogue.
-- **Host and free service.** The host reads `LANDQ_TRACKS_DIR` (Dockerfile note). The free publish passes the folder
-  and fingerprints it. The terms text in `server_text.py` and the Worker says DOC tracks.
-- **Map.** A group "DOC tracks" sits straight after "Conservation land (DOC)", with `track_type` and `track_dist_m`
-  and the short note under the class.
-  - Once on the page: the fixed sentences (DOC's edit date, the acquisition date, "it may now be out of date", the
-    credit, the caveat, "straight lines, not walking distances; names are DOC's asset names"). They reach `meta.json`
-    `group_notes` from `build.json`.
-  - The Sources table and footer carry the credit with "may now be out of date".
-  - `map.js` is unchanged; it already shows group notes.
-- **Live check.** `check_live.py` compares each sample parcel's class, distance (to the metre) and short note with
-  `LQ_TRACKS`'s file, and the group note with `build.json`.
-- **Publish.** `publish_full.sh` places parcels again after a refetch or a new index, and exports `LQ_TRACKS` for the
-  build and the live check. `publish_if_changed.sh` fingerprints the file and runs `test_tracks.py` in its gate.
-- **Timer.** `service/laptop/landquery-tracks-fetch.{service,timer}` runs on the 1st at 01:10 NZ; the laptop README
-  is updated.
-- **Docs.** Design note: `docs/proposals/2026-12-05-doc-tracks.md`. The TASKS.md T-139 line is updated.
+**Cap: 5,000 rows a file; 1,000 with more than 20 columns or any note column.**
+- **Why 5,000:** a district screen with a couple of conditions is hundreds to a few thousand parcels (Kāpiti Coast
+  holds about 25,000 in all). 5,000 rows of about 10 columns is about 0.5 MB of CSV, made in about 0.25 s at
+  national scale. That fits one MCP answer and stops a single file from being a copy of a region.
+- **Why 1,000 for notes:** note columns run to 300+ characters each. On the stand-in, 5,000 rows with the four notes
+  made 6.5 MB; 1,000 rows make about 1.3 MB.
+- **Larger results:** they come in parts, with `offset` set to `next_offset`, up to the existing `MAX_OFFSET`
+  (100,000).
+- **A bigger export** (a whole region, more than 100,000 parcels) should not go through the service. It would be a
+  bulk extract from the national index release, made by the owner offline with the same column rules and sidecar
+  (`export.sidecar` can be reused), and priced on its own. That needs the owner's yes; it is not built.
 
-## Findings in the data (for the lead)
-- **USER_STATUS.** The layer **does** have a status-like field: CharName2 USER_STATUS, CharValue2 OPEN 3,129 /
-  CLSD 131 / INIT 7 / REMD 2. Also SYSTEM_STATUS (CharValue15) INAC 5. The very first record ("T3: Coppermine Track")
-  reads CLSD. Its meaning for visitors is undocumented, so it is **not used**, and nothing says open or closed. If
-  CLSD means closed or decommissioned, those 131 tracks may still be named as a parcel's nearest. That is a decision
-  for the lead or owner (see "Needs lead").
-- **Accuracy.** Every line's DataCaptureAccuracyStr is "Automatically generated by script (default geometry)".
-- **Type and key disagree** on 4 records, so SubObjectType comes first and the key is used only where the type is
-  empty.
+**Determinism:** same query, same bytes.
+- Rows are ordered by `unit_id`.
+- There is no clock or randomness, and the sidecar shows the build's date, not the time of the export.
+- JSON is written with sorted keys and fixed number formatting.
+- A test checks this two ways: two preparations of the same files served by two services, and the CLI run twice.
+  Both give identical CSV and sidecar bytes.
 
-## Measured (national stand-in)
-The full DOC Tracks copy went through the real fetch path, with a stand-in reader (0.2 s, 3,259 tracks: 10 Pavement
-left out, 4 typed from their key). The parcels were synthetic, 15-60 m boxes in shuffled id order: half within 3 km of
-a track, half anywhere in New Zealand's box. Real parcels have more points than boxes, so allow up to twice the time.
+### 3. Docs and board
+- `service/README.md`: the `search` scope, the `export` tool and the CLI, and how a bigger export would be done.
+- `SOURCES.md`: a note in the `meshblocks` row that district and region are a scope only.
+- `TASKS.md`: T-136 step 2 progress.
 
-| Parcels | `tracks.py build` (wall) | Peak RSS | Join file |
-| --- | --- | --- | --- |
-| 250,000 | 10 s | 0.72 GB | 7 MB |
-| 2,470,000 | 93 s | 3.85 GB | 63 MB |
+## Timings (stand-in for the national index)
+The stand-in is `units.parquet` with 2,470,000 rows and the 84 columns of a national results folder prepared with
+areas, the ladder and all four join files:
+- the real schema, taken from the test fixture's real preparation;
+- synthetic values, with notes of 300 characters;
+- 67 districts and 16 regions, Zipf-sized. The largest district holds 1,106,395 parcels (45%, about twice Auckland's
+  share), so it is a stress case; the smallest holds 4,042.
+- Two row orders: tile-clustered, as the build writes it, and fully shuffled (the worst case for skipping row groups).
+- Run through `LandQuery` with its real limits (DuckDB 2 threads, 1 GB), 5 runs each.
 
-Side panel, as JSON (UTF-8, quotes and commas), on the 2.47M run:
+The table gives the median, with the worst of 5 in brackets.
 
-| Column | Size |
-| --- | --- |
-| `track_type` | 43 MB |
-| `track_dist_m` | 14 MB |
-| `track_note_map` | 77 MB (27 characters mean; 50 where there is one) |
-| **Total** | **about 0.13 GB**, about +8% on the 1.7 GB side panel |
-| The full `track_note` instead (360 characters mean) | 0.9 GB, which is why the map takes the short note |
+| Call | Tile order | Shuffled |
+| --- | --- | --- |
+| Service start / first scoped call (ladder read) | 0.05 s / 0.07 s | 0.05 s / 0.09 s |
+| Search, smallest district by name, 3 conditions, 10 columns | 0.031 s (0.032) | 0.189 s (0.219) |
+| Search, largest district by code, 3 conditions (27,568 matches) | 0.108 s (0.121) | 0.201 s (0.222) |
+| Search, largest district, no conditions, all columns (1.1M matches) | 0.137 s (0.169) | 0.619 s (0.658) |
+| Search, largest district, offset 100,000 | 0.252 s (0.272) | 0.349 s (0.353) |
+| Search, largest region, 3 conditions | 0.105 s (0.107) | 0.202 s (0.212) |
+| Unknown district (refused with close matches) | 0.002 s | 0.001 s |
+| Export, smallest district, 10 columns, 3 conditions (99 rows) | 0.032 s | 0.165 s |
+| Export, largest district, 10 columns, 3 conditions (5,000 rows, 0.53 MB) | 0.153 s (0.161) | 0.251 s (0.262) |
+| Export, largest region, 10 columns + 4 notes, 1 condition (1,000 rows by the note cap, 1.30 MB) | 0.159 s (0.180) | 0.215 s (0.223) |
+| The same at 5,000 rows, before the note cap (6.52 MB: why the cap) | 0.357 s (0.383) | 0.440 s (0.498) |
+| Export, largest district, 21 columns (1,000 rows) | 0.087 s | 0.280 s |
 
-Counts on the 2.47M run:
-- 46% none within 5 km;
-- 23,052 parcels with a track at the parcel;
-- 656,485 within 1 km.
-
-Real parcels sit closer to tracks than the "anywhere" half, so expect more notes and up to about 0.2 GB. Peak memory
-(3.85 GB) is comparable to conservation land's (2.3-3.0 GB). It comes from holding all parcels' columns before the
-sort, as conservation.py does.
+- Peak memory for the whole process: 0.60 GB.
+- Every call is at least 15 times inside `QUERY_SECONDS` (10 s).
+- Real parcels have more varied values than the stand-in, which affects compression and the cost of the
+  `ORDER BY unit_id` sort only a little. Allow up to 2x.
 
 ## How it was checked
-Each suite was run with `/usr/local/lib/claude-worker/venv-landquery/bin/python`. All passed, none skipped:
+Every suite used `/usr/local/lib/claude-worker/venv-landquery/bin/python`, run from the file's own folder.
 
 | Suite | Result |
 | --- | --- |
-| Every pipeline test file | 13 files: test_areas 9, test_area_stats 13, test_consents 32, test_conservation 21, test_finish 3, test_liquefaction 38, test_measures 5, test_national 46, test_review 55, test_tracks 21 (new), test_tsunami 22, test_walking 5, test_zoning 5 |
-| `site/test_site.py` | 63 ok (6 new tracks tests) |
-| `site/test_popup.py` | all ok |
-| `service/test_service.py` | 70 ok (3 new) |
+| `service/test_service.py` | 79 ok (9 new); 6 skipped as before (they need `LANDQ_RESULTS`, the district workflow's) |
 | `service/free/test_area_worker.py` | 7 ok |
+| `service/free/test_density.py` | 4 ok |
+| `service/free/test_deploy.py` | 6 ok |
+| `site/test_site.py` | 64 ok |
+| `site/test_popup.py` | 11 ok |
+| `site/test_walk_refresh.py` | 10 ok |
+| `pipeline/test_tsunami.py`, `test_liquefaction.py`, `test_areas.py` (they use `prepare_national.py` or the ladder) | 22, 38 and 9 ok |
 
-The new tests cover the lead's list:
-- keep-last: failure, unknown type, licence moved or missing (a stand-in server whose item lacks licenseInfo, with the
-  licence only in the layer description), empty, shrink by count and by length;
-- the deprecated item;
-- unknown type, key and ObjectType;
-- the 5 km cap;
-- touching (3 m) and crossing;
-- tie order;
-- pieces equal to the whole line;
-- determinism (shuffled input gives identical columns);
-- the build in order;
-- the services' refusal of stale files;
-- the free publish fingerprint;
-- the host;
-- check_live (values and the group note);
-- the credit once on the page and the publish rebuild condition.
+`service/free/test_free.py` was not run: it needs `wrangler dev` and the real national results.
 
-One existing test was loosened. A site test pinned the exact source text of the join line, which now ends with the
-tracks join. It now checks the parts, as was done for liquefaction when conservation land was added.
+The 9 new tests in `service/test_service.py` cover the lead's list:
+- `test_search_takes_a_district_or_region_of_the_ladder_by_name_or_code`:
+  - name and code, for both levels and both audiences;
+  - combined with a bbox and conditions;
+  - both levels at once refused, bad value types refused;
+  - the scope columns are never served, a condition or a row column;
+  - an unscoped search's rows are the same as before.
+- `test_an_unknown_district_or_region_is_refused_with_the_closest_names`:
+  - without macrons, lower case, or part of a name: the right name is suggested;
+  - nothing close: examples are given;
+  - a name of the other level: refused with a pointer;
+  - results without the ladder: the clear message.
+- `test_the_export_writes_the_rows_and_a_sidecar_with_sources_credits_and_notices`: the notice, the empty-value line,
+  caveats only for the chosen groups, scope, build, sha256, every column described, each credit once.
+- `test_export_credits_each_hazard_and_doc_source_once_with_the_maps_caveats`:
+  - on the real tsunami, liquefaction, conservation and tracks pipeline steps' fixtures;
+  - each caveat once, and the caveats equal `liquefaction.CAVEAT`, `conservation.CAVEAT` and `tracks.CAVEAT`;
+  - each council and DOC credit once, with each source's own licence;
+  - notes in one cell each;
+  - the note-column cap.
+- `test_export_refuses_the_decile_meshblock_withheld_and_never_public_columns`:
+  - the decile and meshblock as a condition (`=`, `in`, `not_null`) and as a column;
+  - an uncleared column refused as a column and as a condition, even for the internal audience;
+  - `PUBLIC_EXCLUDE` columns;
+  - bad column lists.
+- `test_export_rows_are_capped_and_come_in_parts`: the cap, `next_offset`, the sidecar's row range, both caps, bad
+  offsets.
+- `test_the_same_export_gives_the_same_bytes`: two preparations and the CLI twice give identical bytes; the CLI refuses
+  the decile and suggests names.
+- `test_the_mcp_server_offers_export_and_the_scoped_search`: the tool list and descriptions, the scoped search, error
+  messages through `_call`, and no `scope` key for current callers.
+- `test_the_free_workers_files_do_not_take_the_scope_columns`: `build_cells.main` writes no scope column into
+  `meta.json` or the cells.
 
-## First fetch and build (exact commands, on the laptop)
-```
-cd ~/work/projects/land-query
-.venv/bin/python pipeline/tracks.py fetch ~/work/projects/land-query-tracks
-.venv/bin/python pipeline/tracks.py build ~/work/projects/land-query-national/index.parquet ~/work/projects/land-query-tracks
-```
-(`~/work/projects/land-query-national` is `publish_full.sh`'s default `$NAT`; after the fetch, the next
-`site/publish_full.sh` runs the build by itself.) Then install the timer:
-```
-cp service/laptop/landquery-tracks-fetch.{service,timer} ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now landquery-tracks-fetch.timer
+Commands:
+```bash
+P=/usr/local/lib/claude-worker/venv-landquery/bin/python
+(cd service && $P test_service.py)
+for f in service/free/test_area_worker.py service/free/test_density.py service/free/test_deploy.py \
+         site/test_site.py site/test_popup.py site/test_walk_refresh.py \
+         pipeline/test_tsunami.py pipeline/test_liquefaction.py pipeline/test_areas.py; do (cd $(dirname $f) && $P $(basename $f)); done
+# timings: scope_standin.py builds the 2.47M stand-in (about 1 min each), scope_timings.py times a results folder
+$P service/perf/scope_standin.py /tmp/t136/bench/tile tile && $P service/perf/scope_timings.py /tmp/t136/bench/tile
+$P service/perf/scope_standin.py /tmp/t136/bench/random random && $P service/perf/scope_timings.py /tmp/t136/bench/random
 ```
 
 ## Needs lead
-- **Network and laptop.** The first live fetch (network) and build, the timer install, then a publish. Check a few
-  parcels against DOC's own map at that time.
-- **USER_STATUS.** Decide whether CLSD (131) and SYSTEM_STATUS INAC (5) records should be left out or said so; this
-  needs DOC's meaning, which I did not seek (no contact, no web).
-- **Merge and deploy.** Merging this branch, and deploying the free service and the host with `--tracks` /
-  `LANDQ_TRACKS_DIR`.
+- **Timings on the real national results.** They are not on this machine. On the laptop, after a free publish has
+  prepared the results with the area files (`$HOME/work/projects/land-query-free-results` or the host's results):
+  `python service/perf/scope_timings.py RESULTS`. The script works on real results as they are; it picks the
+  largest and smallest district and the largest region itself. Also check that the real `parcel_areas.parquet` holds `ta2023`, `ta_name`, `regc2023`
+  and `region_name`. `areas.py` writes all `MB_FIELDS`, so it should, and without them the scope says so plainly.
+- **The live services pick this up only after a re-prepare.** The next `prepare_national.py` run with the area files
+  joins the scope columns. Until then, scoped calls get the "prepared without the area ladder" message. The free
+  Worker is unchanged: it has no scope or export by design, and its build reads no new columns.
+- **Owner questions:**
+  - Is 5,000 rows / 1,000 with notes the right cap for a paid file?
+  - Is a sidecar (rather than a header block inside the CSV) acceptable? A sidecar keeps the CSV clean for Excel and
+    pandas, but the notices can be separated from the data. The CLI writes both files together and the sidecar
+    carries the CSV's sha256.
+  - A bulk-extract route for whole regions (not built).
+  - Payment and outreach, as the proposal's step 3.
+- **Not done:** no export in the free Worker, no zip bundle of CSV plus sidecar, no UTF-8 BOM. Excel on Windows can
+  show macrons wrongly without a BOM; adding one is a one-line choice for the owner.

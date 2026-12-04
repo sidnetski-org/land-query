@@ -9,10 +9,10 @@ Audience (D-12): "public" serves only columns whose every source has a licence s
 withheld, and cannot be filtered on, until the councils confirm their portal-wide statements in writing (T-35).
 "internal" serves everything, for the owner.
 """
-import json, math, os, re, threading
+import difflib, json, math, os, re, threading, unicodedata
 import duckdb
 import catalogue as cat
-from area_text import area_summary
+from area_text import area_summary, SCOPES, SCOPE_COLS
 
 # the terms of use (T-138): information only, never advice; no warranty; liability nil (nothing is sold). The page is
 # site/terms.html, published with the map; `about` and GET / (server_text.HOME, the free Worker's HOME) link it
@@ -38,6 +38,12 @@ MAX_OFFSET = 100_000
 MAX_BBOX_M = 20_000          # a box at most 20 km across (T-59: promised, now enforced)
 WIDE_COLUMNS = 20            # asking for more columns than this counts as asking for all of them
 QUERY_SECONDS = 10
+# T-136 step 2: a search (or an export) scoped to a district or region of the area ladder (T-132, pipeline/areas.py:
+# Stats NZ's 2023 meshblock higher geographies; the meshblock holding the parcel's point decides). The columns, (code,
+# name) per level, are joined by prepare_national.py from the area files; they are a scope only, never a served column,
+# so the rows, `columns`, `about` and the free Worker's files are what they were before (the district already has its
+# served column, territorial_authority: the official boundary first, then addresses and localities). SCOPES and
+# SCOPE_COLS are in area_text.py, which prepare_national.py reads too.
 OPS = {"=": "=", "!=": "<>", "<": "<", "<=": "<=", ">": ">", ">=": ">="}
 SAFE_CLASS = re.compile(r"^[\w\s\-.,'():/āēīōūĀĒĪŌŪ]+$")
 
@@ -64,6 +70,9 @@ class LandQuery:
         path = os.path.join(results_dir, "units.parquet").replace("'", "''")  # a view cannot take a parameter
         self.db.execute(f"CREATE VIEW units AS SELECT * FROM read_parquet('{path}')")
         desc = self.db.execute("DESCRIBE units").fetchall()
+        self.scope_columns = [r[0] for r in desc if r[0] in SCOPE_COLS]   # a scope, never served (SCOPES)
+        self._ladder = None                                              # {level: {code: name}}, read on first use
+        desc = [r for r in desc if r[0] not in SCOPE_COLS]
         self.all_columns = [r[0] for r in desc]
         self.text_columns = [r[0] for r in desc if r[1] == "VARCHAR"]   # `contains` is for these (free-service review, 5 Dec)
         # a condition's value must be of its column's kind: DuckDB would read '5' as 5, the free Worker cannot (re-review)
@@ -179,25 +188,9 @@ class LandQuery:
             if a: r["area"] = a
         return out
 
-    def search(self, bbox=None, where=None, columns=None, limit=100, offset=0, _parcel=False):
+    def search(self, bbox=None, where=None, columns=None, limit=100, offset=0, _parcel=False, district=None, region=None):
         cols = self._columns(columns, parcel=_parcel)
-        clauses, params = [], []
-        if bbox is not None:
-            if "bbox_xmin" not in self.all_columns: raise QueryError("these results predate parcel locations (T-36): area queries need the next rebuild")
-            if not isinstance(bbox, (list, tuple)) or len(bbox) != 4: raise QueryError("bbox is [xmin, ymin, xmax, ymax] in NZTM2000 metres")
-            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in bbox): raise QueryError("bbox values must be numbers")
-            try: x0, y0, x1, y1 = (float(v) for v in bbox)
-            except (TypeError, ValueError): raise QueryError("bbox values must be numbers") from None
-            if not all(map(math.isfinite, (x0, y0, x1, y1))) or x1 < x0 or y1 < y0: raise QueryError("bbox must be finite, with xmin <= xmax and ymin <= ymax")
-            if x1 - x0 > MAX_BBOX_M or y1 - y0 > MAX_BBOX_M: raise QueryError(f"bbox at most {MAX_BBOX_M // 1000} km across")
-            clauses.append("bbox_xmax >= ? AND bbox_xmin <= ? AND bbox_ymax >= ? AND bbox_ymin <= ?"); params += [x0, x1, y0, y1]
-        where = where or []
-        if not isinstance(where, list) or len(where) > MAX_CONDITIONS: raise QueryError(f"where is a list of at most {MAX_CONDITIONS} conditions")
-        if sum(len(c.get("value")) for c in where if isinstance(c, dict) and c.get("op") == "in" and isinstance(c.get("value"), list)) > MAX_IN_VALUES:
-            raise QueryError(f"at most {MAX_IN_VALUES} values across all 'in' conditions")
-        for cond in where:
-            c, p = self._condition(cond); clauses.append(c); params += p
-        sql_where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        sql_where, params, scope = self._where(bbox, where, district, region)
         try: limit, offset = int(limit), int(offset)
         except (TypeError, ValueError, OverflowError): raise QueryError("limit and offset must be whole numbers") from None
         cap = MAX_ROWS if columns and len(cols) <= WIDE_COLUMNS else MAX_ROWS_ALL_COLUMNS
@@ -215,7 +208,76 @@ class LandQuery:
             d = dict(zip(names, r))
             rows.append(dict(unit_id=d["unit_id"], appellation=d["appellation"], block_id=d["block_id"],
                              geometry_source=d.get("geometry_source"), values={c: self._value(c, d[c]) for c in cols}))
-        return self._envelope(rows, cols, total=total, offset=offset)
+        out = self._envelope(rows, cols, total=total, offset=offset)
+        if scope: out["scope"] = dict(scope, source="meshblocks")   # only when asked for: other answers as before
+        return out
+
+    def _where(self, bbox=None, where=None, district=None, region=None):
+        """(" WHERE ..." or "", parameters, scope) for a box, conditions and a district or region of the area ladder
+        (scope: {level, code, name} or None). Shared by search and export, so both refuse the same things."""
+        clauses, params = [], []
+        if bbox is not None:
+            if "bbox_xmin" not in self.all_columns: raise QueryError("these results predate parcel locations (T-36): area queries need the next rebuild")
+            if not isinstance(bbox, (list, tuple)) or len(bbox) != 4: raise QueryError("bbox is [xmin, ymin, xmax, ymax] in NZTM2000 metres")
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in bbox): raise QueryError("bbox values must be numbers")
+            try: x0, y0, x1, y1 = (float(v) for v in bbox)
+            except (TypeError, ValueError): raise QueryError("bbox values must be numbers") from None
+            if not all(map(math.isfinite, (x0, y0, x1, y1))) or x1 < x0 or y1 < y0: raise QueryError("bbox must be finite, with xmin <= xmax and ymin <= ymax")
+            if x1 - x0 > MAX_BBOX_M or y1 - y0 > MAX_BBOX_M: raise QueryError(f"bbox at most {MAX_BBOX_M // 1000} km across")
+            clauses.append("bbox_xmax >= ? AND bbox_xmin <= ? AND bbox_ymax >= ? AND bbox_ymin <= ?"); params += [x0, x1, y0, y1]
+        where = where or []
+        if not isinstance(where, list) or len(where) > MAX_CONDITIONS: raise QueryError(f"where is a list of at most {MAX_CONDITIONS} conditions")
+        if sum(len(c.get("value")) for c in where if isinstance(c, dict) and c.get("op") == "in" and isinstance(c.get("value"), list)) > MAX_IN_VALUES:
+            raise QueryError(f"at most {MAX_IN_VALUES} values across all 'in' conditions")
+        for cond in where:
+            c, p = self._condition(cond); clauses.append(c); params += p
+        scope = self._scope(district, region)
+        if scope:
+            clauses.append(f'"{SCOPES[scope["level"]][0]}" = ?'); params.append(scope["code"])
+        return (" WHERE " + " AND ".join(clauses)) if clauses else "", params, scope
+
+    def ladder(self):
+        """{"district": {code: name}, "region": {code: name}} of the area ladder these results were prepared with
+        ({} without it). Read once, under the lock and deadline like every query."""
+        if self._ladder is None:
+            out = {}
+            if len(self.scope_columns) == len(SCOPE_COLS):
+                for level, (code, name) in SCOPES.items():
+                    rows = self._run(f'SELECT DISTINCT "{code}", "{name}" FROM units WHERE "{code}" IS NOT NULL ORDER BY 1', [])
+                    out[level] = {str(c): n or "" for c, n in rows}
+            self._ladder = out
+        return self._ladder
+
+    def _scope(self, district, region):
+        """The ladder's {level, code, name} named by `district` or `region` (a code such as "047" or a name such as
+        "Kāpiti Coast District", matched exactly), or None when neither is given. An unknown one is refused with the
+        closest names (macrons and case set aside for the suggestions only)."""
+        given = [(lv, v) for lv, v in (("district", district), ("region", region)) if v is not None]
+        if not given: return None
+        if len(given) > 1: raise QueryError("give a district or a region, not both")
+        level, v = given[0]
+        if not isinstance(v, str) or not v.strip():
+            raise QueryError(f"{level} is the area ladder's code (text such as \"047\") or its exact name")
+        lad = self.ladder()
+        if not lad: raise QueryError("these results were prepared without the area ladder's districts and regions "
+                                     "(prepare_national.py INDEX OUT AREAS_DIR, with area files from pipeline/areas.py): "
+                                     "search by bbox or conditions, or filter on territorial_authority")
+        names, v = lad[level], str(v)
+        if v in names: return dict(level=level, code=v, name=names[v])
+        hit = [c for c, n in names.items() if n == v]
+        if hit: return dict(level=level, code=hit[0], name=v)
+        other = next(((lv, c) for lv, ns in lad.items() if lv != level for c, n in ns.items() if v in (c, n)), None)
+        if other and not v.isdigit():   # codes repeat across levels ("09" is a region and could be a district's too)
+            raise QueryError(f"{v!r} is a {other[0]} of the area ladder, not a {level}: give it as {other[0]}")
+        fold = lambda t: unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower().strip()
+        by_fold = {}
+        for c, n in sorted(names.items()): by_fold.setdefault(fold(n), (c, n))
+        f = fold(v)
+        near = [k for k in by_fold if f and f in k] + difflib.get_close_matches(f, list(by_fold), n=5, cutoff=0.6)
+        near = list(dict.fromkeys(near))[:5]
+        hint = "; close matches: " + ", ".join(f'"{by_fold[k][1]}" ({by_fold[k][0]})' for k in near) if near else \
+               f"; the {level} names look like " + ", ".join(f'"{n}" ({c})' for c, n in sorted(names.items())[:3])
+        raise QueryError(f"unknown {level} {v!r}: give the area ladder's exact name or code (Stats NZ 2023){hint}")
 
     def _run(self, sql, params, names=False):
         """Run a query with a time limit; database errors become a plain message (the details stay in the server)."""
