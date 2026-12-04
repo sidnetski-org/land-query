@@ -275,6 +275,22 @@ def test_positions_are_the_dict_lookup_for_many_ids_at_once():
     except KeyError: pass
 
 
+def test_publish_places_tsunami_parcels_again_after_a_zones_refetch_not_only_a_new_index():
+    """T-134 follow-up (4 Dec): a monthly zones refetch (a failed source kept "as of" its date) must reach the map;
+    publish_full.sh used to place parcels again only when the national index was newer. Runs the script's own test."""
+    import re, subprocess
+    line = next(l for l in open(os.path.join(HERE, "publish_full.sh")) if "tsunami.py\" build" not in l and 'zones.parquet" ]' in l)
+    cond = re.search(r"if (.*); then", line).group(1)
+    d = tempfile.mkdtemp(); T = os.path.join(d, "parcel_tsunami.parquet"); idx = os.path.join(d, "index.parquet")
+    def touch(path, t): open(path, "a").write("x"); os.utime(path, (t, t))
+    def rebuilds(): return subprocess.run(["bash", "-c", f"if {cond}; then echo yes; fi"], env=dict(os.environ, NAT=d, TSUNAMI=T),
+                                          capture_output=True, text=True).stdout.strip() == "yes"
+    touch(idx, 100); touch(os.path.join(d, "zones.parquet"), 100); touch(os.path.join(d, "zones.json"), 100); touch(T, 200)
+    assert not rebuilds()                              # nothing newer than the parcel file
+    touch(os.path.join(d, "zones.json"), 300); assert rebuilds()   # zones refetched
+    touch(os.path.join(d, "zones.json"), 100); touch(idx, 300); assert rebuilds()   # a newer index
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

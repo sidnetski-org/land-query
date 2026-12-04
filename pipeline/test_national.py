@@ -729,3 +729,205 @@ def test_the_council_survey_writes_topics_as_a_list(tmp_path, monkeypatch):
     cs.main(str(tmp_path))
     rows = json.load(open(tmp_path / "council_layers.json"))
     assert rows[0]["topics"] == ["flood", "zoning"]
+
+
+def _hz_src(*keys): return [dict(district=d, kind="flood", label=f"{d} flood area", urls=[d], licence="CC BY 4.0") for d in keys]
+
+
+def _hz_month(out, answers, now):
+    import hazards as H
+    def read(s):
+        a = answers[s["district"]]
+        if isinstance(a, Exception): raise a
+        return a
+    return H.fetch_all(out, _hz_src("A", "B"), read=read, now=now)
+
+
+HZ1 = dict(A=[box(0, 0, 100, 100), box(200, 0, 300, 100)], B=[box(0, 0, 50, 50)])
+
+
+def test_hazard_refetch_keeps_a_failed_empty_or_halved_source_and_takes_a_changed_one(tmp_path):
+    """T-134 follow-up: a council hazard source that fails, reads empty or shrinks under half keeps last month's areas,
+    marked stale; a changed but plausible one is taken; the other source is unaffected."""
+    import pyarrow.parquet as pq
+    d = str(tmp_path); _hz_month(d, HZ1, "2026-11-03T00:00:00Z")
+    for bad, word in [(RuntimeError("HTTP 500"), "500"), ([], "no areas"), ([box(0, 0, 40, 100)], "shrunk"), ([box(0, 0, 10, 10), box(0, 0, 10, 10)], "m2 of area")]:
+        m = _hz_month(d, dict(HZ1, A=bad), "2026-12-03T00:00:00Z")
+        assert m["A|flood"]["stale"]["since"].startswith("2026-12-03") and word in m["A|flood"]["stale"]["reason"], m["A|flood"]
+        assert m["A|flood"]["fetched"].startswith("2026-11-03") and m["A|flood"]["features"] == 2 and not m["B|flood"].get("stale")
+        assert pq.read_table(f"{d}/hazards.parquet").column("district").to_pylist().count("A") == 2
+    m = _hz_month(d, dict(HZ1, A=[box(0, 0, 150, 100)]), "2027-01-03T00:00:00Z")   # one area, but more ground: accepted
+    assert not m["A|flood"].get("stale") and m["A|flood"]["features"] == 1
+
+
+def test_hazard_refetch_reads_last_month_from_another_folder_and_labels_kept_areas_as_of(tmp_path):
+    """The national build fetches into a fresh folder: last month's areas come from LQ_HAZARDS_PREV (or prev=)."""
+    import hazards as H
+    from national_index import overlap
+    old, new = str(tmp_path / "old"), str(tmp_path / "new")
+    _hz_month(old, HZ1, "2026-11-03T00:00:00Z")
+    def read(s):
+        if s["district"] == "A": raise RuntimeError("down")
+        return HZ1[s["district"]]
+    m = H.fetch_all(new, _hz_src("A", "B"), read=read, now="2026-12-03T00:00:00Z", prev=old)
+    assert m["A|flood"].get("stale") and len(H.load(os.path.join(new, "hazards.parquet"))) == 3
+    cols = H.hazard_columns([(box(0, 0, 10, 10), None, None)] * 2, H.load(os.path.join(new, "hazards.parquet")), m, overlap, ["A", "B"])
+    assert cols[0]["flood_area_pct"] == 100.0 and "A flood area (as of 2026-11-03" in cols[0]["flood_area"]
+    assert cols[1]["flood_area"] == "B flood area"
+
+
+def test_hazard_refetch_with_nothing_to_keep_fails_the_source_as_before(tmp_path):
+    m = _hz_month(str(tmp_path), dict(HZ1, A=RuntimeError("down")), "2026-11-03T00:00:00Z")
+    assert m["A|flood"]["failed"] and not m["B|flood"].get("failed")
+
+
+# T-134 follow-up: national.yml fetches the last successful run's hazard areas (artifact hazards-prev) before bulk.py,
+# for keep_last, and keeps its own for the next run
+
+WORKFLOW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "national.yml")
+
+
+def _job_steps(path, job):
+    """The steps of one job of a workflow, read by indentation (the test venv has no YAML parser): [dict(name, uses,
+    run, text)], in order. With PyYAML installed the whole file is also parsed and must agree."""
+    lines = open(path).read().split("\n")
+    i = lines.index("jobs:"); i = lines.index(f"  {job}:", i)
+    end = next((k for k in range(i + 1, len(lines)) if lines[k][:3].strip() and not lines[k].startswith("   ")), len(lines))
+    s = lines.index("    steps:", i, end)
+    steps, cur = [], None
+    for ln in lines[s + 1:end]:
+        if ln.startswith("      - "): cur = [ln[8:]]; steps.append(cur)
+        elif cur is not None and (ln.startswith("        ") or not ln.strip()): cur.append(ln[8:])
+        elif ln.strip() and not ln.strip().startswith("#"): break
+    out = []
+    for body in steps:
+        text = "\n".join(body); d = dict(text=text, name=None, uses=None, run=None)
+        for k, ln in enumerate(body):
+            for key in ("name", "uses"):
+                if ln.startswith(key + ":"): d[key] = ln.split(":", 1)[1].strip()
+            if ln.startswith("run:"):
+                first = ln[4:].strip()
+                d["run"] = "\n".join(b[2:] for b in body[k + 1:] if b.startswith("  ") or not b.strip()).strip() + "\n" if first == "|" else first
+        out.append(d)
+    try:
+        import yaml
+    except ImportError:
+        return out
+    parsed = yaml.safe_load(open(path))["jobs"][job]["steps"]
+    assert [(p.get("name"), p.get("uses"), p.get("run")) for p in parsed] == [(d["name"], d["uses"], d["run"]) for d in out]
+    return out
+
+
+def _prev_step(steps):
+    found = [k for k, st in enumerate(steps) if st["run"] and "LQ_HAZARDS_PREV=" in st["run"]]
+    assert len(found) == 1, "one step sets LQ_HAZARDS_PREV"
+    return found[0]
+
+
+def test_national_workflow_fetches_last_runs_hazards_before_bulk_and_keeps_its_own():
+    steps = _job_steps(WORKFLOW, "bulk")
+    k = _prev_step(steps)
+    bulk = next(j for j, st in enumerate(steps) if st["run"] and "bulk.py" in st["run"])
+    pip = next(j for j, st in enumerate(steps) if st["run"] and "pip install" in st["run"])
+    keep = [j for j, st in enumerate(steps) if "name: hazards-prev" in st["text"]]
+    assert len(keep) == 1, "one step uploads hazards-prev"
+    up = steps[keep[0]]
+    assert pip < k < bulk < keep[0], (pip, k, bulk, keep[0])
+    # the artifact: only the two hazards files, kept 90 days, uploaded only when bulk.py wrote both
+    assert (up["uses"] or "").startswith("actions/upload-artifact@")
+    assert "bulk/hazards.parquet" in up["text"] and "bulk/hazards.json" in up["text"] and "path: bulk/\n" not in up["text"]
+    assert "retention-days: 90" in up["text"]
+    assert "if: hashFiles('bulk/hazards.parquet') != '' && hashFiles('bulk/hazards.json') != ''" in up["text"]
+    st = steps[k]
+    assert "gh run list" in st["run"] and "-w national.yml" in st["run"] and "--status success" in st["run"] and "-L 5" in st["run"]
+    assert '-b "$BRANCH"' in st["run"] and "default_branch" in st["text"]
+    assert "gh run download" in st["run"] and "-n hazards-prev" in st["run"]
+    assert "release" not in st["run"]   # no releases (option c, 4 Dec)
+    assert "${{ github.token }}" in st["text"] and "GH_TOKEN" in st["text"] and "${{ github.repository }}" in st["text"]
+    assert "secrets." not in st["text"] and "secrets." not in up["text"]
+    assert "continue-on-error" not in st["text"]   # the step itself never fails: it says why and goes on
+    assert "$GITHUB_WORKSPACE/prev-hazards" in st["run"]   # outside bulk/, which is uploaded
+    # only the bulk job fetches or keeps them; nothing else in the workflow changes for it
+    for job in ("share", "merge", "districts"):
+        assert not any("LQ_HAZARDS_PREV" in (s["run"] or "") or "hazards-prev" in s["text"] for s in _job_steps(WORKFLOW, job))
+
+
+def _run_prev_step(tmp_path, gh_body, run_id="900"):
+    """Run the workflow step's own script with a stand-in for gh (its calls logged to calls.txt): the lines it adds to
+    $GITHUB_ENV, its log, and the folder."""
+    import subprocess
+    script = _job_steps(WORKFLOW, "bulk")[_prev_step(_job_steps(WORKFLOW, "bulk"))]["run"]
+    bin_ = tmp_path / "bin"; bin_.mkdir(); ws = tmp_path / "ws"; ws.mkdir(); env_file = tmp_path / "env"; env_file.write_text("")
+    (bin_ / "gh").write_text(f'#!/usr/bin/env bash\necho "$*" >> {tmp_path}/calls.txt\n' + gh_body); (bin_ / "gh").chmod(0o755)
+    env = dict(os.environ, PATH=f"{bin_}:{os.environ['PATH']}", GITHUB_ENV=str(env_file), GITHUB_WORKSPACE=str(ws),
+               GH_TOKEN="t", REPO="owner/land-query", BRANCH="main", GITHUB_RUN_ID=run_id)
+    r = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], env=env, capture_output=True, text=True)   # as Actions runs it
+    assert r.returncode == 0, r.stderr
+    calls = (tmp_path / "calls.txt").read_text().splitlines() if (tmp_path / "calls.txt").exists() else []
+    return dict(l.split("=", 1) for l in env_file.read_text().splitlines()), r.stdout, ws / "prev-hazards", calls
+
+
+RUNS = '[{"databaseId": 811, "createdAt": "2026-11-03T15:31:02Z"}, {"databaseId": 700, "createdAt": "2026-10-03T15:30:00Z"}]'
+GH_OK = """case "$1 $2" in
+  "run list") echo '%s';;
+  "run download") d=${@: -1}; echo PAR > "$d/hazards.parquet"; echo '{}' > "$d/hazards.json";;
+  *) exit 2;;
+esac
+""" % RUNS
+
+
+def test_prev_hazards_step_sets_the_folder_from_the_last_successful_run(tmp_path):
+    env, log, d, calls = _run_prev_step(tmp_path, GH_OK)
+    assert env["LQ_HAZARDS_PREV"] == str(d) and (d / "hazards.parquet").exists() and (d / "hazards.json").exists()
+    assert env["LQ_HAZARDS_PREV_FROM"] == "run 811 of owner/land-query (2026-11-03T15:31:02Z)"
+    assert "::warning::" not in log
+    assert calls == ["run list -R owner/land-query -w national.yml -b main --status success -L 5 --json databaseId,createdAt",
+                     f"run download 811 -R owner/land-query -n hazards-prev -D {d}"], calls
+    # this run itself is never its own previous run (a re-run listed as successful): the next one is taken
+    (tmp_path / "again").mkdir()
+    env, _, _, calls = _run_prev_step(tmp_path / "again", GH_OK, run_id="811")
+    assert env["LQ_HAZARDS_PREV_FROM"].startswith("run 700 of ") and "run download 700 " in calls[-1]
+
+
+def test_prev_hazards_step_goes_on_without_them_and_says_why(tmp_path):
+    cases = [("no successful run", 'echo "[]"\n', "no earlier successful run of national.yml on main"),
+             ("listing fails", 'echo "HTTP 403: Resource not accessible by integration" >&2; exit 1\n', "cannot list runs: HTTP 403"),
+             ("artifact missing (expired)", '[ "$2" = list ] && { echo \'%s\'; exit 0; }; echo "no valid artifacts found to download" >&2; exit 1\n' % RUNS,
+              "run 811: no valid artifacts found to download"),
+             ("file missing", '[ "$2" = list ] && { echo \'%s\'; exit 0; }; echo PAR > "${@: -1}/hazards.parquet"\n' % RUNS,
+              "run 811: hazards-prev lacks hazards.parquet or hazards.json"),
+             ("file empty", '[ "$2" = list ] && { echo \'%s\'; exit 0; }; d=${@: -1}; echo PAR > "$d/hazards.parquet"; : > "$d/hazards.json"\n' % RUNS,
+              "run 811: hazards-prev lacks hazards.parquet or hazards.json")]
+    for n, (what, body, word) in enumerate(cases):
+        (tmp_path / str(n)).mkdir()
+        env, log, _, _ = _run_prev_step(tmp_path / str(n), body)
+        assert "LQ_HAZARDS_PREV" not in env, what
+        assert env["LQ_HAZARDS_PREV_FROM"].startswith(f"none ({word}") and env["LQ_HAZARDS_PREV_FROM"].endswith(")"), (what, env)
+        assert "::warning::no previous hazard areas" in log, what
+
+
+def _last_run_hazards(tmp_path):
+    """A fixture folder as the workflow step leaves it (the hazards-prev artifact): last month's hazards.parquet and hazards.json."""
+    d = str(tmp_path / "prev-hazards"); _hz_month(d, HZ1, "2026-11-03T00:00:00Z")
+    return d
+
+
+def test_fetch_all_keeps_a_failing_source_from_LQ_HAZARDS_PREV(tmp_path, monkeypatch):
+    import hazards as H
+    last_run_hazards = _last_run_hazards(tmp_path)
+    monkeypatch.setenv("LQ_HAZARDS_PREV", last_run_hazards); monkeypatch.delenv("LQ_HAZARDS_PREV_FROM", raising=False)
+    def read(s):
+        if s["district"] == "A": raise RuntimeError("HTTP 503")
+        return HZ1[s["district"]]
+    new = str(tmp_path / "bulk")
+    m = H.fetch_all(new, _hz_src("A", "B"), read=read, now="2026-12-03T00:00:00Z")   # no prev=: from the environment
+    assert m["A|flood"]["stale"]["reason"] == "HTTP 503" and m["A|flood"]["fetched"].startswith("2026-11-03") and m["A|flood"]["features"] == 2
+    assert not m["B|flood"].get("stale") and len(H.load(os.path.join(new, "hazards.parquet"))) == 3
+    assert H.previous_from() == f"folder {last_run_hazards}"
+    monkeypatch.setenv("LQ_HAZARDS_PREV_FROM", "run 811 of o/r (2026-11-03T15:31:02Z)")
+    assert H.previous_from() == "run 811 of o/r (2026-11-03T15:31:02Z)"
+    monkeypatch.delenv("LQ_HAZARDS_PREV"); monkeypatch.setenv("LQ_HAZARDS_PREV_FROM", "none (no earlier successful run of national.yml on main)")
+    m = H.fetch_all(str(tmp_path / "bulk2"), _hz_src("A", "B"), read=read, now="2026-12-03T00:00:00Z")
+    assert m["A|flood"]["failed"] and H.previous_from() == "none (no earlier successful run of national.yml on main)"
+    monkeypatch.delenv("LQ_HAZARDS_PREV_FROM")
+    assert H.previous_from().startswith("none")

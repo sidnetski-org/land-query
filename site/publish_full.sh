@@ -37,7 +37,9 @@ if [ "${1:-}" != --no-build ]; then
     "$LQ/.venv/bin/python" "$LQ/pipeline/walking.py" build "$W/osm/new-zealand-latest.osm.pbf" "$NAT/index.parquet" "$W/out" > "$W/build.log" 2>&1 \
       || echo "walking distances rebuild failed ($W/build.log): the map keeps the last ones"
   fi
-  if [ -s "$(dirname "$TSUNAMI")/zones.parquet" ] && [ "$NAT/index.parquet" -nt "$TSUNAMI" ]; then   # a newer index: place parcels again (~1 min, saved zones)
+  # a newer index, or zones refetched since (tsunami.py fetch; a source that failed keeps its zones, "as of" their date):
+  # place parcels again (~1 min, saved zones)
+  if [ -s "$(dirname "$TSUNAMI")/zones.parquet" ] && { [ "$NAT/index.parquet" -nt "$TSUNAMI" ] || [ "$(dirname "$TSUNAMI")/zones.json" -nt "$TSUNAMI" ]; }; then
     "$LQ/.venv/bin/python" "$LQ/pipeline/tsunami.py" build "$NAT/index.parquet" "$(dirname "$TSUNAMI")" > "$(dirname "$TSUNAMI")/build.log" 2>&1 \
       || echo "tsunami zones rebuild failed ($(dirname "$TSUNAMI")/build.log): the map keeps the last ones"
   fi

@@ -77,44 +77,91 @@ def polygonal(geom, stated_area=None):
     return None if out.is_empty else out
 
 
-def fetch_all(out, sources=SOURCES):
+def read_source(s):
+    """One source's areas from its server, every address in turn: [geometry]. Raises where an address is not an area
+    layer or yields no areas."""
+    import arcgis
+    got = []
+    for u in s["urls"]:
+        # every address must be a polygon layer that yields areas: Far North's erosion zones are lines and had
+        # been dropped without notice (hazard review, 21 Nov)
+        gt = arcgis._get(u, {"f": "json"}, 60).get("geometryType")
+        if gt != "esriGeometryPolygon": raise RuntimeError(f"{u} is a {gt} layer, not areas")
+        nu = 0
+        # all fields (some layers' id field is not OBJECTID), simplified to 1 m (hazard areas are mapped far more
+        # coarsely; Christchurch's came at 0.7 MB a polygon), 100 at a time
+        for f in arcgis.query_all(u, dict(where=s.get("where", "1=1"), outFields="*", outSR=2193, maxAllowableOffset=1), workers=4, page_size=100):
+            if not f.get("geometry"): continue
+            props = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
+            g = polygonal(shape(f["geometry"]), props.get("shape__area") or props.get("shape_area"))
+            if g is None: continue
+            nu += 1; got.append(g)
+        if nu == 0: raise RuntimeError(f"{u} yielded no areas")
+    return got
+
+
+def previous(prev):
+    """Last month's areas by source key and their records, from the folder PREV (empty where there are none)."""
+    hp, jp = os.path.join(prev or "", "hazards.parquet"), os.path.join(prev or "", "hazards.json")
+    if not prev or not (os.path.exists(hp) and os.path.exists(jp)): return {}, {}
+    import pyarrow.parquet as pq
+    meta = json.load(open(jp)); t = pq.read_table(hp, columns=["district", "kind", "wkb"])
+    by = {}
+    for d, k, g in zip(t.column("district").to_pylist(), t.column("kind").to_pylist(), shapely.from_wkb(t.column("wkb").to_numpy(zero_copy_only=False))):
+        by.setdefault(f"{d}|{k}", []).append(g)
+    have = {k: len(v) for k, v in by.items()}; want = {k: m["features"] for k, m in meta.items() if not m.get("failed")}
+    if have != want: raise RuntimeError(f"{hp} ({have}) and {jp} ({want}) are not from the same fetch")
+    return by, meta
+
+
+def previous_from():
+    """Where last month's areas come from, for the build manifest: $LQ_HAZARDS_PREV_FROM as national.yml sets it (the
+    earlier run whose hazards-prev artifact it took, or none and why), else the folder in $LQ_HAZARDS_PREV, else none
+    (a first run keeps nothing)."""
+    prev = os.environ.get("LQ_HAZARDS_PREV")
+    return os.environ.get("LQ_HAZARDS_PREV_FROM") or (f"folder {prev}" if prev else "none (LQ_HAZARDS_PREV not set)")
+
+
+def fetch_all(out, sources=SOURCES, read=read_source, now=None, prev=None):
     """Download every source to OUT/hazards.parquet and describe them in OUT/hazards.json. A source that cannot be
-    read is recorded as failed and left out (its district's values are then empty, never 0)."""
-    import arcgis, pyarrow as pa, pyarrow.parquet as pq
+    read, yields no areas or has shrunk under half of last month's areas (keep_last.SHRINK) keeps last month's areas
+    from PREV (default: $LQ_HAZARDS_PREV, else OUT itself), recorded as stale (since when, why) so its label says "as
+    of" their date; with none to keep it is recorded as failed and left out (its district's values are then empty,
+    never 0). Both files are replaced together, only once every source is settled."""
+    import keep_last, pyarrow as pa, pyarrow.parquet as pq
     from provenance import utc_now
+    now = now or utc_now()
+    old_by, old_meta = previous(prev or os.environ.get("LQ_HAZARDS_PREV") or out)
     rows = dict(district=[], kind=[], wkb=[], xmin=[], ymin=[], xmax=[], ymax=[]); meta = {}
     for s in sources:
-        key = f'{s["district"]}|{s["kind"]}'; t0 = time.time(); n = 0
+        key = f'{s["district"]}|{s["kind"]}'; t0 = time.time(); old = old_by.get(key, [])
+        desc = dict(district=s["district"], kind=s["kind"], label=s["label"], urls=s["urls"], where=s.get("where"), licence=s["licence"])
         try:
-            for u in s["urls"]:
-                # every address must be a polygon layer that yields areas: Far North's erosion zones are lines and had
-                # been dropped without notice (hazard review, 21 Nov)
-                gt = arcgis._get(u, {"f": "json"}, 60).get("geometryType")
-                if gt != "esriGeometryPolygon": raise RuntimeError(f"{u} is a {gt} layer, not areas")
-                nu = 0
-                # all fields (some layers' id field is not OBJECTID), simplified to 1 m (hazard areas are mapped far more
-                # coarsely; Christchurch's came at 0.7 MB a polygon), 100 at a time
-                for f in arcgis.query_all(u, dict(where=s.get("where", "1=1"), outFields="*", outSR=2193, maxAllowableOffset=1), workers=4, page_size=100):
-                    if not f.get("geometry"): continue
-                    props = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
-                    g = polygonal(shape(f["geometry"]), props.get("shape__area") or props.get("shape_area"))
-                    if g is None: continue
-                    nu += 1
-                    rows["district"].append(s["district"]); rows["kind"].append(s["kind"]); rows["wkb"].append(shapely.to_wkb(g))
-                    for k, v in zip(("xmin", "ymin", "xmax", "ymax"), g.bounds): rows[k].append(v)
-                    n += 1
-                if nu == 0: raise RuntimeError(f"{u} yielded no areas")
+            got = read(s)
+            why = keep_last.shrunk(got, old)
+            if why: raise RuntimeError(why)
         except Exception as e:
-            meta[key] = dict(district=s["district"], kind=s["kind"], label=s["label"], urls=s["urls"], failed=str(e)[:300], fetched=utc_now())
-            print(key, "FAILED:", str(e)[:200], flush=True); continue
-        meta[key] = dict(district=s["district"], kind=s["kind"], label=s["label"], urls=s["urls"], where=s.get("where"), licence=s["licence"],
-                         fetched=utc_now(), features=n, seconds=round(time.time() - t0), **({} if n else dict(failed="no areas read")))
-        print(key, n, "areas", flush=True)
+            rec = keep_last.kept(desc, old_meta.get(key), e, now, "features") if old else None
+            if rec is None:
+                meta[key] = dict(desc, failed=str(e)[:300], fetched=now); print(key, "FAILED:", str(e)[:200], flush=True); continue
+            got, meta[key] = old, rec
+            print(key, "KEPT last month's", len(old), "areas:", str(e)[:200], flush=True)
+        else:
+            meta[key] = dict(desc, fetched=now, features=len(got), seconds=round(time.time() - t0))
+            print(key, len(got), "areas", flush=True)
+        for g in got:
+            rows["district"].append(s["district"]); rows["kind"].append(s["kind"]); rows["wkb"].append(shapely.to_wkb(g))
+            for k, v in zip(("xmin", "ymin", "xmax", "ymax"), g.bounds): rows[k].append(v)
     if not rows["kind"]: raise RuntimeError("no council hazard areas could be read")
     os.makedirs(out, exist_ok=True)
-    pq.write_table(pa.table(dict(rows, wkb=pa.array(rows["wkb"], pa.binary()))), os.path.join(out, "hazards.parquet"), compression="zstd")
-    json.dump(meta, open(os.path.join(out, "hazards.json"), "w"), indent=1)
+    keep_last.replace_together([
+        (os.path.join(out, "hazards.parquet"), lambda p: pq.write_table(pa.table(dict(rows, wkb=pa.array(rows["wkb"], pa.binary()))), p, compression="zstd")),
+        (os.path.join(out, "hazards.json"), lambda p: _write_json(meta, p))])
     return meta
+
+
+def _write_json(obj, path):
+    with open(path, "w") as f: json.dump(obj, f, indent=1)
 
 
 def load(path, bbox=None):
@@ -133,7 +180,10 @@ def hazard_columns(parcels, areas, meta, overlap, districts):
     """Per parcel: {kind}_area_pct and {kind}_area for each kind. Only the parcel's own council's areas count; pieces
     are merged so overlapping areas count once. Empty where its council maps no such area openly (or the map failed)."""
     tree = STRtree([g for g, _, _ in areas]) if areas else None
-    mapped = {(m["district"], m["kind"]): m["label"] for m in meta.values() if not m.get("failed")}
+    import keep_last
+    # an area kept from an earlier month (its source failed or shrank since) says so in its label: "as of" its date
+    mapped = {(m["district"], m["kind"]): m["label"] + (f' ({keep_last.as_of_text(m)})' if m.get("stale") else "")
+              for m in meta.values() if not m.get("failed")}
     out = []
     for (g, _, _), own in zip(parcels, districts):
         r = {}

@@ -79,12 +79,55 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip, cache-dependency-path: pipeline/requirements.txt }
       - run: pip install -r pipeline/requirements.txt
+      # last month's hazard areas, so a council whose map fails this month keeps last month's (keep_last.py, T-134):
+      # the "hazards-prev" artifact of the most recent successful earlier run of this workflow on the default branch
+      # (uploaded below, kept 90 days). Without it (first run, artifact expired or missing) the build goes on and the
+      # log and manifest say so. No releases and no secrets: the workflow token with actions: read.
+      - name: Last run's hazard areas
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          REPO: "${{ github.repository }}"
+          BRANCH: "${{ github.event.repository.default_branch || 'main' }}"
+        run: |
+          dir="$GITHUB_WORKSPACE/prev-hazards"; rm -rf "$dir"; mkdir -p "$dir"
+          pick='import json, sys
+          runs = [r for r in json.load(sys.stdin) if str(r["databaseId"]) != sys.argv[1]]
+          print("%s %s" % (runs[0]["databaseId"], runs[0]["createdAt"]) if runs else "")'
+          if ! runs=$(gh run list -R "$REPO" -w national.yml -b "$BRANCH" --status success -L 5 --json databaseId,createdAt 2>&1); then why="cannot list runs: $runs"
+          elif ! run=$(printf '%s' "$runs" | python3 -c "$pick" "${GITHUB_RUN_ID:-}" 2>&1); then why="cannot read the run list: $run"
+          elif [ -z "$run" ]; then why="no earlier successful run of national.yml on $BRANCH"
+          else
+            id=${run%% *}; created=${run#* }
+            if ! out=$(gh run download "$id" -R "$REPO" -n hazards-prev -D "$dir" 2>&1); then why="run $id: $out"
+            elif [ ! -s "$dir/hazards.parquet" ] || [ ! -s "$dir/hazards.json" ]; then why="run $id: hazards-prev lacks hazards.parquet or hazards.json"
+            else why=""; fi
+          fi
+          if [ -z "$why" ]; then
+            echo "LQ_HAZARDS_PREV=$dir" >> "$GITHUB_ENV"; echo "LQ_HAZARDS_PREV_FROM=run $id of $REPO ($created)" >> "$GITHUB_ENV"
+            echo "previous hazard areas: run $id of $REPO ($created)"
+          else
+            why=$(printf '%s' "$why" | tr '\n' ' ' | cut -c1-300)
+            echo "::warning::no previous hazard areas ($why): a council whose map fails this month is left out, not kept"
+            echo "LQ_HAZARDS_PREV_FROM=none ($why)" >> "$GITHUB_ENV"
+          fi
       - name: Download every layer once
         working-directory: pipeline
         env: { LINZ_API_KEY: "${{ secrets.LINZ_API_KEY }}" }
         run: |
           /usr/bin/time -v -o time.txt python3 bulk.py ../bulk
           grep -h -E "Elapsed|Maximum resident" time.txt; ls -la ../bulk; cat ../bulk/manifest.json
+      # this month's hazard areas alone, for next month's run (the step "Last run's hazard areas" above); only when
+      # bulk.py wrote both files
+      - name: Keep this run's hazard areas for the next run
+        if: hashFiles('bulk/hazards.parquet') != '' && hashFiles('bulk/hazards.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: hazards-prev
+          path: |
+            bulk/hazards.parquet
+            bulk/hazards.json
+          retention-days: 90
+          if-no-files-found: error
       - name: Build one tile from the download (Wellington), before forty jobs start on it
         working-directory: pipeline
         env: { NI_BULK: ../bulk }

@@ -31,3 +31,13 @@ Only the parcel's own district's source counts. Areas, not lines; a layer that y
 ## Checks before it goes live
 Counts per region (any part / half or more), a sample of parcels compared by hand with the council's map, tests on
 a made-up layer (zone order, outside versus empty, own district only), and a fresh-eyes review.
+
+## Monthly refetch never loses zones (4 Dec, T-134 follow-up)
+`tsunami.py fetch OUT` judges each region against last month's zones in OUT (`pipeline/keep_last.py`). A region whose
+read fails, yields no areas, holds a zone value outside the scheme, or shrinks under half of last month's areas (by
+count or by total area) keeps last month's zones; `zones.json` records it `stale` (since, last tried, why) and keeps
+its `fetched` date, so each parcel's note says "as of <date>" and `build.json` lists the stale regions. A region with
+nothing to keep fails as before (empty, never Outside). Both files are replaced together after every region is
+settled; a build refuses a zones file and record of different fetches. `publish_full.sh` places parcels again when the
+zones were refetched, not only on a newer index. The same rule applies to the flood and coastal areas
+(`hazards.fetch_all`, last month's files from `LQ_HAZARDS_PREV`).
