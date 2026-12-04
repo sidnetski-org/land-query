@@ -333,31 +333,42 @@ def test_every_column_defined_in_sources_md_is_published():
     assert not missing, f"defined in SOURCES.md but not in the results: {missing}"
 
 
-def national_fixture(areas=None, areas_meta=None):
-    """A two-parcel national index built by the real tile code, prepared for the service: its results folder. areas:
-    rows for pipeline/areas.py's parcel_areas.parquet (made-up codes and names), prepared in with its areas.json."""
+def national_index_dir():
+    """A two-parcel national index built by the real tile code (index.parquet, provenance.json): its folder."""
     import pandas as pd
     from shapely.geometry import box
     sys.path.insert(0, os.path.join(cat.ROOT, "pipeline"))
     import test_national as TN
-    from prepare_national import prepare
     rows = TN.run_tile({"parcels": [(box(0, 0, 20, 30), dict(id=7, parcel_intent="DCDB", appellation="Lot 1 DP 1", titles="T1")),
                                     (box(500, 500, 540, 540), dict(id=8, parcel_intent="DCDB", appellation="Lot 2 DP 1", titles="T2"))]})
-    d, out = tempfile.mkdtemp(), tempfile.mkdtemp()
+    d = tempfile.mkdtemp()
     pd.DataFrame(list(rows.values())).assign(titles="T1").to_parquet(os.path.join(d, "index.parquet"))
     json.dump(dict(tiles=[dict(tile=[0.0, 0.0, 40000.0, 40000.0], parcels=dict(url="https://example/parcels", fetched="2026-11-16", features=2))],
                    built="2026-11-16", commit="abc"), open(os.path.join(d, "provenance.json"), "w"))
-    a = None
-    if areas is not None:
-        a = tempfile.mkdtemp()
-        pd.DataFrame(areas).to_parquet(os.path.join(a, "parcel_areas.parquet"))
-        json.dump(dict(meshblocks=dict(url="https://datafinder.stats.govt.nz/layer/111225/", licence="Stats NZ, CC BY 4.0",
-                                       sha256="mbsha", fetched="2026-12-03", count=3),
-                       nzdep=dict(title="NZDep2023 Index of Deprivation", publisher="University of Otago", licence="CC BY 4.0",
-                                  citation="Atkinson J et al. (2026)", file="nzdep.txt", level="meshblock", areas=3),
-                       **(areas_meta or {})),
-                  open(os.path.join(a, "areas.json"), "w"))
-    prepare(d, out, a)
+    return d
+
+
+def area_dir(areas, areas_meta=None):
+    """pipeline/areas.py's output for national_index_dir: parcel_areas.parquet from these rows (made-up codes and
+    names) and its areas.json (with areas_meta added)."""
+    import pandas as pd
+    a = tempfile.mkdtemp()
+    pd.DataFrame(areas).to_parquet(os.path.join(a, "parcel_areas.parquet"))
+    json.dump(dict(meshblocks=dict(url="https://datafinder.stats.govt.nz/layer/111225/", licence="Stats NZ, CC BY 4.0",
+                                   sha256="mbsha", fetched="2026-12-03", count=3),
+                   nzdep=dict(title="NZDep2023 Index of Deprivation", publisher="University of Otago", licence="CC BY 4.0",
+                              citation="Atkinson J et al. (2026)", file="nzdep.txt", level="meshblock", areas=3),
+                   **(areas_meta or {})),
+              open(os.path.join(a, "areas.json"), "w"))
+    return a
+
+
+def national_fixture(areas=None, areas_meta=None):
+    """national_index_dir prepared for the service: its results folder. areas: rows for parcel_areas.parquet,
+    prepared in with its areas.json (area_dir)."""
+    from prepare_national import prepare
+    d, out = national_index_dir(), tempfile.mkdtemp()
+    prepare(d, out, area_dir(areas, areas_meta) if areas is not None else None)
     return out
 
 
@@ -740,6 +751,154 @@ def test_precomputed_queries_file_is_closed():
     try: assert lq.inverse_query("Q1")["count"] == 0
     finally: del LQm.open
     assert opened and all(f.closed for f in opened)
+
+
+def test_area_files_are_taken_only_as_a_whole_set():
+    """T-132 "Left" (5 Dec): the services pass the area files when present. Both files: joined. Neither: skipped, with a
+    warning, only where the caller says --areas-if-present; given plainly, a folder without them is an error. One file
+    alone (a set cut short) always stops the preparation."""
+    import contextlib, io
+    from prepare_national import area_files
+    assert area_files(None) is None and area_files("", True) is None
+    a = tempfile.mkdtemp()
+    for if_present in (False, True):
+        try: area_files(os.path.join(a, "nope"), False); assert False, "a missing folder given plainly must stop"
+        except SystemExit as e: assert "parcel_areas.parquet, areas.json missing" in str(e)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err): assert area_files(a, if_present=True) is None
+    assert "warning: no area files" in err.getvalue() and "without the area columns" in err.getvalue()
+    for only in ("parcel_areas.parquet", "areas.json"):
+        open(os.path.join(a, only), "w").write("x")
+        for if_present in (False, True):
+            try: area_files(a, if_present); assert False, f"{only} alone must stop the preparation"
+            except SystemExit as e: assert "incomplete" in str(e) and "rebuild them" in str(e)
+        os.remove(os.path.join(a, only))
+    for n in ("parcel_areas.parquet", "areas.json"): open(os.path.join(a, n), "w").write("x")
+    assert area_files(a) == a and area_files(a, True) == a
+
+
+def test_the_decile_comes_through_the_publish_path_for_a_parcel_and_never_for_a_search():
+    """T-132 "Left" (5 Dec): with the area files passed (prepare_national.py's command line, as the free service's
+    publish runs it), the decile is in a parcel's answer only: not a search condition, not a search column, in no
+    search row, in both audiences (finding 6 stays the owner's question; nothing here makes it searchable)."""
+    import subprocess
+    try: d, a = national_index_dir(), area_dir(AREA_ROWS)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    out = tempfile.mkdtemp()
+    r = subprocess.run([sys.executable, os.path.join(cat.ROOT, "service", "prepare_national.py"), d, out, a, "--areas-if-present"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    import landquery
+    assert {"nzdep_decile"} <= landquery.NOT_FILTERABLE and {"nzdep_decile"} <= landquery.PARCEL_ONLY
+    for audience in ("public", "internal"):
+        lq = LandQuery(out, audience)
+        assert lq.parcel(7)["rows"][0]["values"]["nzdep_decile"] == 9 and lq.parcel(7)["rows"][0]["area"]["nzdep_decile"] == 9
+        assert all("nzdep_decile" not in row["values"] for row in lq.search(bbox=[0, 0, 1000, 1000])["rows"])
+        for kw in (dict(where=[dict(column="nzdep_decile", op=op, value=9)]) for op in ("=", ">=", "<", "in")):
+            if kw["where"][0]["op"] == "in": kw["where"][0]["value"] = [9]
+            try: lq.search(bbox=[0, 0, 1000, 1000], **kw); assert False, f"{kw} must be refused"
+            except QueryError as e: assert "cannot be a search condition" in str(e)
+        try: lq.search(bbox=[0, 0, 1000, 1000], columns=["nzdep_decile"]); assert False
+        except QueryError as e: assert "never in a search" in str(e)
+
+
+def test_prepare_on_the_command_line_stops_on_area_files_of_another_index_build():
+    """Stale area files (areas.json names another build of the index) stop the preparation with a message and a
+    non-zero exit, with or without --areas-if-present, and nothing is prepared."""
+    import subprocess
+    try: d, a = national_index_dir(), area_dir(AREA_ROWS, dict(index_built="2026-11-01", index_commit="old"))
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    for extra in ([], ["--areas-if-present"]):
+        out = os.path.join(tempfile.mkdtemp(), "res")
+        r = subprocess.run([sys.executable, os.path.join(cat.ROOT, "service", "prepare_national.py"), d, out, a] + extra,
+                           capture_output=True, text=True)
+        assert r.returncode != 0 and "rebuild them" in r.stderr and not os.path.exists(os.path.join(out, "units.parquet")), r.stderr
+
+
+def run_publish_free(areas):
+    """service/free/publish_free_if_changed.sh run as it is, in a stand-in checkout (the real prepare_national.py and
+    pipeline, a deploy.sh that only notes what it was given), over national_index_dir and `areas` (a folder or None).
+    Returns (exit code, output, the prepared results folder's columns or None if nothing was deployed)."""
+    import subprocess, pyarrow.parquet as pq
+    t = tempfile.mkdtemp(); lq = os.path.join(t, "lq"); home = os.path.join(t, "home")
+    for sub in ("service/free/worker", ".venv/bin"): os.makedirs(os.path.join(lq, sub))
+    os.makedirs(home)
+    for f in ("prepare_national.py", "area_text.py"):
+        os.symlink(os.path.join(cat.ROOT, "service", f), os.path.join(lq, "service", f))
+    os.symlink(os.path.join(cat.ROOT, "pipeline"), os.path.join(lq, "pipeline"))
+    open(os.path.join(lq, ".venv/bin/python"), "w").write(f"#!/bin/sh\nexec {sys.executable} \"$@\"\n")
+    open(os.path.join(lq, "service/free/worker/deploy.sh"), "w").write('echo "$1" > "$HOME/deployed"\n')
+    os.chmod(os.path.join(lq, ".venv/bin/python"), 0o755)
+    git = ["git", "-C", lq, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(git + ["init", "-q"], check=True); subprocess.run(git + ["add", "-A"], check=True)
+    subprocess.run(git + ["commit", "-qm", "t"], check=True)
+    nat = national_index_dir(); open(os.path.join(nat, "RUN_ID"), "w").write("123\n")
+    env = dict(os.environ, HOME=home, LQ=lq, LQ_NATIONAL=nat, LQ_AREAS_DIR=areas or os.path.join(t, "no-areas"),
+               LQ_FREE_RESULTS=os.path.join(t, "res"))
+    r = subprocess.run(["bash", os.path.join(cat.ROOT, "service", "free", "publish_free_if_changed.sh")], env=env,
+                       capture_output=True, text=True)
+    dep = os.path.join(home, "deployed")
+    cols = pq.read_schema(os.path.join(open(dep).read().strip(), "units.parquet")).names if os.path.exists(dep) else None
+    return r.returncode, r.stdout + r.stderr, cols
+
+
+def test_the_free_services_publish_passes_the_area_files_when_present_and_stops_on_bad_ones():
+    """T-132 "Left" (5 Dec): the free service's nightly publish joins the area files when they are there, goes on
+    without them (saying so) when they are not, and stops before deploying on a half set or files of another index
+    build. Before, a missing area folder stopped the script with no message (a failing stat under set -e)."""
+    import shutil
+    if not shutil.which("git"): print("SKIPPED without git"); return
+    try: good = area_dir(AREA_ROWS)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    code, log, cols = run_publish_free(good)
+    assert code == 0 and cols and "nzdep_decile" in cols and "sa2_name" in cols, log
+    code, log, cols = run_publish_free(None)
+    assert code == 0 and cols and "nzdep_decile" not in cols and "warning: no area files" in log, log
+    stale = area_dir(AREA_ROWS, dict(index_built="2026-11-01", index_commit="old"))
+    code, log, cols = run_publish_free(stale)
+    assert code != 0 and cols is None and "rebuild them" in log, log
+    half = area_dir(AREA_ROWS); os.remove(os.path.join(half, "areas.json"))
+    code, log, cols = run_publish_free(half)
+    assert code != 0 and cols is None and "areas.json missing" in log, log
+    changed = area_dir(AREA_ROWS)   # a parquet file areas.json does not describe (finding 16's check)
+    meta = json.load(open(os.path.join(changed, "areas.json"))); meta["files"] = {"parcel_areas.parquet": "0" * 64}
+    json.dump(meta, open(os.path.join(changed, "areas.json"), "w"))
+    code, log, cols = run_publish_free(changed)
+    assert code != 0 and cols is None and "not the file areas.json describes" in log, log
+
+
+def test_the_hosted_service_prepares_with_the_area_files_when_present():
+    """service/host/start.py: LANDQ_AREAS_DIR's files are joined; new area files beside the same release prepare again
+    (TAG.txt names them); no files: prepared without, as before; stale files stop the start."""
+    import importlib, shutil
+    try: d, good = national_index_dir(), area_dir(AREA_ROWS)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    sys.path.insert(0, os.path.join(cat.ROOT, "service", "host"))
+    import start
+    t = tempfile.mkdtemp(); start.OUT = os.path.join(t, "results")
+    assets = {n: "file://" + os.path.join(d, n) for n in ("index.parquet", "provenance.json")}
+    json.dump({}, open(os.path.join(d, "run.json"), "w")); assets["run.json"] = "file://" + os.path.join(d, "run.json")
+    start.prepare_release("national-x", assets, None)
+    assert open(os.path.join(start.OUT, "TAG.txt")).read() == "national-x"
+    assert "nzdep_decile" not in LandQuery(start.OUT, "public").all_columns
+    start.prepare_release("national-x", assets, good)
+    assert open(os.path.join(start.OUT, "TAG.txt")).read().startswith("national-x areas ")
+    assert LandQuery(start.OUT, "public").parcel(7)["rows"][0]["area"]["nzdep_decile"] == 9
+    stale = area_dir(AREA_ROWS, dict(index_built="2026-11-01", index_commit="old"))
+    try: start.prepare_release("national-x", assets, stale); assert False, "stale area files must stop the start"
+    except SystemExit as e: assert "rebuild them" in str(e)
+
+
+def test_the_host_image_holds_every_pipeline_module_the_service_imports():
+    """The Dockerfile copied pipeline/provenance.py only, but prepare_national.py imports pipeline/areas.py (the area
+    files' check, 5 Dec), so the image's start failed on the import."""
+    import re
+    docker = open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
+    pipeline = {f[:-3] for f in os.listdir(os.path.join(cat.ROOT, "pipeline")) if f.endswith(".py")}
+    for f in ("prepare_national.py", "landquery.py", "server.py", "catalogue.py", "area_text.py", "host/start.py"):
+        src = open(os.path.join(cat.ROOT, "service", f)).read()
+        used = {m for m in re.findall(r"^\s*(?:from|import) (\w+)", src, re.M) if m in pipeline}
+        for m in used: assert f"COPY pipeline/{m}.py /app/pipeline/{m}.py" in docker, f"{f} imports pipeline/{m}.py, not in the image"
 
 
 if __name__ == "__main__":
