@@ -12,7 +12,8 @@ AREAS_DIR (optional, T-132): pipeline/areas.py's output for this index (parcel_a
 pipeline/area_stats.py's (area_stats.parquet, area_stats.json; T-139) when there: OUT_DIR/area_stats.json then holds
 each SA2's jobs and new dwellings consented for the parcels' `area`, with `business` and `dwellings` provenance. Its
 columns AREA_COLS (area_text.py) are joined by parcel id (empty for a parcel it lacks), and its sources become the
-`meshblocks` and `nzdep` provenance entries, the same for every tile. Area files that name another build of the index
+`meshblocks` and `nzdep` provenance entries, the same for every tile. The ladder's district and region (SCOPE_COLS,
+T-136) are joined too when the area files have all four columns: a search and export scope, never a served column. Area files that name another build of the index
 (areas.json's index_built and index_commit, from 4 Dec) are refused; how many of the index's parcels they lack is
 printed and kept in the provenance (review, 4 Dec: stale files were joined silently). AREAS_DIR must hold both
 parcel_areas.parquet and areas.json. With --areas-if-present (the free service's publish, the host's start), a folder
@@ -36,7 +37,7 @@ import numpy as np
 import pandas as pd
 import shapely
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from area_text import AREA_COLS
+from area_text import AREA_COLS, SCOPE_COLS   # SCOPE_COLS (T-136): the ladder's district and region, a scope only
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pipeline"))
 from areas import check_files
 
@@ -89,13 +90,16 @@ def read_areas(areas_dir):
     import pyarrow.parquet as pq
     f = os.path.join(areas_dir, "parcel_areas.parquet")
     have = set(pq.read_schema(f).names)   # built without the NZDep file: no decile column, so every decile is empty
-    pa = pd.read_parquet(f, columns=["parcel_id"] + [c for c in AREA_COLS if c in have])
+    # the district and region codes and names (T-136 scope): all four or none (area files from before them: no scope)
+    scope = SCOPE_COLS if set(SCOPE_COLS) <= have else []
+    pa = pd.read_parquet(f, columns=["parcel_id"] + [c for c in AREA_COLS if c in have] + scope)
     if pa.parcel_id.duplicated().any(): sys.exit("parcel_areas.parquet: a parcel appears twice")
     meta = json.load(open(os.path.join(areas_dir, "areas.json")))
     bad = check_files(areas_dir, meta)
     if bad: sys.exit(bad)
     for c in AREA_COLS:
         pa[c] = (pa[c] if c in pa else pd.Series(pd.NA, index=pa.index)).astype("Int64" if c == "nzdep_decile" else "string")
+    for c in scope: pa[c] = pa[c].astype("string")
     return pa.set_index("parcel_id"), meta
 
 
@@ -290,7 +294,7 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000, hazards=None):
             ids = b.column("parcel_id").to_numpy(zero_copy_only=False)
             lacking += int((~pd.Index(ids).isin(areas.index)).sum())
             got = areas.reindex(ids)
-            for c in AREA_COLS:
+            for c in AREA_COLS + [c for c in SCOPE_COLS if c in areas.columns]:
                 if c in cols: sys.exit(f"the index already has {c}: prepare it without AREAS_DIR")
                 v = got[c].astype(object).where(got[c].notna(), None).tolist()   # plain values, None for empty
                 cols[c] = pa.array(v, pa.int64() if c == "nzdep_decile" else pa.string()); names.append(c)

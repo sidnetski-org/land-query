@@ -9,6 +9,10 @@ import math
 
 # the parcel columns the area ladder (pipeline/areas.py) adds to the query service's results (prepare_national.py)
 AREA_COLS = ["mb2023", "sa2_2023", "sa2_name", "urban_rural_name", "nzdep_decile"]
+# ... and the district and region of the ladder (T-136): joined beside them, a search and export scope only, never a
+# served column (landquery.SCOPES)
+SCOPES = {"district": ("ta2023", "ta_name"), "region": ("regc2023", "region_name")}
+SCOPE_COLS = [c for pair in SCOPES.values() for c in pair]
 
 # CC BY 4.0 s3(a)(1): the creators, the licence with its link, and that the data was changed (T-132 review finding 8).
 # Stats NZ's words for adapted data (stats.govt.nz/copyright, checked 5 Dec 2026); NZDep2023 credited to its authors

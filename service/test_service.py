@@ -1506,6 +1506,253 @@ def test_prepare_the_free_publish_and_the_host_take_the_tracks_folder():
     assert "LANDQ_TRACKS_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
 
 
+# ---- T-136 step 2: a district or region scope (the area ladder's) and the CSV export ----
+LADDER_ROWS = dict(AREA_ROWS, parcel_id=[7, 8], ta2023=["047", "999"], ta_name=["Kāpiti Coast District", "Area Outside Territorial Authority"],
+                   regc2023=["09", "99"], region_name=["Wellington Region", "Area Outside Region"])
+
+
+def ladder_fixture(hazards=None):
+    """national_fixture with the ladder's district and region (parcel 7 in Kāpiti Coast District, Wellington Region;
+    8 outside both); hazards: prepare's join folders (over hazard_index_dir then)."""
+    import contextlib, io
+    from prepare_national import prepare
+    d, out = (hazard_index_dir() if hazards else national_index_dir()), tempfile.mkdtemp()
+    hz = {k: f(d) for k, f in (hazards or {}).items()}
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        prepare(d, out, area_dir(LADDER_ROWS), hazards=hz)
+    return out
+
+
+def test_search_takes_a_district_or_region_of_the_ladder_by_name_or_code():
+    try: out = ladder_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import area_text
+    for audience in ("public", "internal"):
+        q = LandQuery(out, audience)
+        ids = lambda **kw: [r["unit_id"] for r in q.search(columns=["area_m2"], **kw)["rows"]]
+        assert ids(district="Kāpiti Coast District") == [7] == ids(district="047") == ids(region="Wellington Region") == ids(region="09")
+        assert ids(district="999") == [8] and ids(region="Area Outside Region") == [8]
+        r = q.search(district="047", columns=["area_m2"])
+        assert r["scope"] == dict(level="district", code="047", name="Kāpiti Coast District", source="meshblocks") and r["total"] == 1
+        # with a box and conditions: all must hold
+        assert ids(district="047", bbox=[0, 0, 100, 100]) == [7] and ids(district="047", bbox=[400, 400, 600, 600]) == []
+        assert ids(district="047", where=[dict(column="area_m2", op=">", value=1e9)]) == []
+        try: q.search(district="047", region="09"); assert False
+        except QueryError as e: assert "not both" in str(e)
+        for bad in (47, ["047"], "", True):
+            try: q.search(district=bad); assert False, bad
+            except QueryError as e: assert "exact name" in str(e), e
+        # a scope only: never a served column, a condition or a column of the rows, so current callers see nothing new
+        assert not set(area_text.SCOPE_COLS) & set(q.all_columns) and not set(area_text.SCOPE_COLS) & set(q.describe_columns())
+        assert set(q.scope_columns) == set(area_text.SCOPE_COLS)
+        for c in area_text.SCOPE_COLS:
+            for kw in (dict(where=[dict(column=c, op="=", value="047")]), dict(columns=[c])):
+                try: q.search(**kw); assert False, kw
+                except QueryError as e: assert "unknown column" in str(e), e
+        plain = q.search(bbox=[0, 0, 1000, 1000])
+        assert "scope" not in plain and set(plain["rows"][0]["values"]) == set(LandQuery(national_fixture(AREA_ROWS), audience).search(bbox=[0, 0, 1000, 1000])["rows"][0]["values"])
+
+
+def test_an_unknown_district_or_region_is_refused_with_the_closest_names():
+    try: out = ladder_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    q = LandQuery(out, "public")
+    def msg(**kw):
+        try: q.search(**kw); assert False, kw
+        except QueryError as e: return str(e)
+    for name in ("Kapiti", "kāpiti coast district", "Kapiti Coast", "Kāpiti Coast"):   # exact only; the right one suggested
+        m = msg(district=name); assert "unknown district" in m and 'close matches: "Kāpiti Coast District" (047)' in m, m
+    m = msg(district="Zzzz"); assert "unknown district 'Zzzz'" in m and "names look like" in m and "(047)" in m, m
+    m = msg(district="Wellington Region"); assert "is a region of the area ladder, not a district: give it as region" in m, m
+    m = msg(region="Kāpiti Coast District"); assert "not a region" in m, m
+    m = msg(region="048"); assert "unknown region '048'" in m, m
+    # results without the ladder's columns (area files from before them, no area files, a council's results): clear
+    old = LandQuery(national_fixture(AREA_ROWS), "public")
+    assert old.scope_columns == []
+    for lq in (old, LandQuery(national_fixture(), "public"), LandQuery(fixture(), "public")):
+        try: lq.search(district="047"); assert False
+        except QueryError as e: assert "prepared without the area ladder's districts and regions" in str(e), e
+
+
+def test_the_export_writes_the_rows_and_a_sidecar_with_sources_credits_and_notices():
+    try: out = ladder_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import csv as csv_, export as ex
+    q = LandQuery(out, "public")
+    r = ex.export(q, ["area_m2", "address", "territorial_authority", "sa2_name", "zone_class", "flood_area_pct"], region="Wellington Region")
+    rows = list(csv_.reader(io_text(r["csv"])))
+    assert rows[0] == ["unit_id", "appellation", "block_id", "area_m2", "address", "territorial_authority", "sa2_name", "zone_class", "flood_area_pct"]
+    assert [x[0] for x in rows[1:]] == ["7"] and rows[1][6] == "Testvale North" and r["total"] == r["count"] == 1 and r["next_offset"] is None
+    s = r["sidecar"]
+    assert "Information only, not advice; check the district plan and the title." in s and landquery_terms() in s
+    assert "never zero or none" in s
+    assert "Zoning: a zone map, not the plan's rules: check the council's district plan" in s     # zone_class chosen
+    assert "Flood and coastal hazard areas: where that council has drawn its line, not risk" in s
+    assert "Tsunami:" not in s and "Liquefaction:" not in s and "Conservation land:" not in s     # columns not in the file
+    assert "Scope: region Wellington Region (code 09)" in s and "index built 2026-11-16, commit abc" in s
+    assert f"CSV sha256: {r['sha256']}" in s and '"region": "Wellington Region"' in s
+    for k in ("parcels", "addresses", "districts", "localities", "meshblocks", "zoning", "hazards"): assert f"\n- {k}: " in s, k
+    assert "\n- parcels: LINZ parcels. Licence: LINZ CC BY 4.0. Fetched: 2026-11-16." in s
+    credits = s.split("Credits (each once)\n")[1].strip().splitlines()
+    assert len(credits) == len(set(credits)) == 4, credits                  # LINZ once for parcels, addresses, localities
+    assert sum(ex.LINZ_CREDIT in c for c in credits) == 1 and sum(ex.STATS_CREDIT in c for c in credits) == 1   # districts and meshblocks: once
+    for c in r["csv"].split("\r\n")[0].split(","): assert f"\n- {c}: " in s   # every column described
+    # a parcel-only column is never in a file, nor are the scope columns
+    assert "nzdep" not in s and "mb2023" not in r["csv"] and "ta2023" not in r["csv"]
+
+
+def io_text(t):
+    import io
+    return io.StringIO(t, newline="")
+
+
+def landquery_terms():
+    import landquery
+    return landquery.TERMS_URL
+
+
+def test_export_credits_each_hazard_and_doc_source_once_with_the_maps_caveats():
+    try: out = ladder_fixture(dict(tsunami=lambda d: hazard_dirs(d)[0], liquefaction=lambda d: hazard_dirs(d)[1],
+                                   conservation=conservation_dir, tracks=tracks_dir))
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import export as ex
+    sys.path.insert(0, os.path.join(cat.ROOT, "pipeline"))
+    import liquefaction, conservation, tracks
+    assert (ex.LIQ_CAVEAT, ex.CONS_CAVEAT, ex.TRACKS_CAVEAT) == (liquefaction.CAVEAT, conservation.CAVEAT, tracks.CAVEAT)
+    q = LandQuery(out, "public")
+    cols = ["tsunami_zone", "liq_class", "liq_note", "cons_type", "cons_dist_m", "track_type", "track_dist_m"]
+    r = ex.export(q, cols, bbox=[0, 0, 1000, 1000])
+    s = r["sidecar"]
+    assert r["total"] == 2 and r["cap"] == 1000                                # a note column: the smaller cap
+    assert ex.export(q, [c for c in cols if c != "liq_note"], bbox=[0, 0, 1000, 1000])["cap"] == 5000
+    for words in ("Tsunami: evacuation zones show where to go in a warning", f"Liquefaction: {liquefaction.CAVEAT}.",
+                  f"Conservation land: {conservation.CAVEAT}.", f"DOC tracks: {tracks.CAVEAT}.", "may now be out of date"):
+        assert s.count(words) == 1, words
+    credits = s.split("Credits (each once)\n")[1].strip().splitlines()
+    assert len(credits) == len(set(credits)), credits
+    for c in ("Contains data from A Council, licensed under CC BY 4.0", "Contains DOC Public Conservation Land data from the Department of Conservation, licensed CC BY 4.0",
+              "Contains DOC Tracks data from the Department of Conservation, licensed CC BY 4.0"):
+        assert sum(c in x for x in credits) == 1, (c, credits)
+    line = s.split("\n- tracks: ")[1].splitlines()[0]
+    assert line == "DOC tracks (CC BY 4.0). Licence: Department of Conservation: CC BY 4.0 (Department of Conservation). Fetched: 2026-12-05.", line
+    assert "Licence: A Council: CC BY 4.0 (A Council)." in s and "Licence: A region: CC BY 3.0 NZ (the A councils)." in s
+    # the notes come through as text, each in one CSV cell
+    import csv as csv_
+    rows = list(csv_.reader(io_text(r["csv"])))
+    assert all(len(x) == len(rows[0]) for x in rows) and "Contains data from A Council" in rows[1][rows[0].index("liq_note")]
+
+
+def test_export_refuses_the_decile_meshblock_withheld_and_never_public_columns():
+    try: out = ladder_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import export as ex
+    for audience in ("public", "internal"):
+        q = LandQuery(out, audience)
+        def msg(*a, **kw):
+            try: ex.export(q, *a, **kw); assert False, (a, kw)
+            except QueryError as e: return str(e)
+        for cond in (dict(column="nzdep_decile", op="=", value=9), dict(column="nzdep_decile", op="in", value=[9, 10]),
+                     dict(column="nzdep_decile", op="not_null"), dict(column="mb2023", op="=", value="0000001")):
+            assert "cannot be a search condition" in msg(["area_m2"], where=[cond], district="047")
+        for cols in (["nzdep_decile"], ["area_m2", "mb2023"]):
+            assert "never in a search or an export" in msg(cols)
+        for cols in ([], None, "area_m2", ["area_m2", "area_m2"], ["nope"]): assert msg(cols)
+        assert "at most" in msg(["area_m2"] * (ex.MAX_EXPORT_COLUMNS + 1))
+        # a column whose source is not cleared: refused in a file and as a condition, even for the owner
+        q.meta["zone"] = dict(q.meta["zone"], licence_cleared=False)
+        if audience == "internal":
+            assert "not exported" in msg(["zone"]) and "not served publicly" in msg(["area_m2"], where=[dict(column="zone", op="not_null")])
+        else:
+            q.withheld.append("zone"); q.columns.remove("zone")
+            assert "withheld" in msg(["zone"]) or "not exported" in msg(["zone"])
+            assert "not served publicly" in msg(["area_m2"], where=[dict(column="zone", op="not_null")])
+    # never public whatever its licence (title references, title types): refused by name
+    q = LandQuery(out, "internal")
+    for c in cat.PUBLIC_EXCLUDE:
+        q.all_columns.append(c); q.meta[c] = dict(kind="published", meaning="m", sources=["parcels"], fit="fit", licence_cleared=True)
+        try: ex.export(q, ["area_m2", c]); assert False
+        except QueryError as e: assert "not exported" in str(e)
+
+
+def test_export_rows_are_capped_and_come_in_parts():
+    try: out = ladder_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import export as ex
+    q = LandQuery(out, "public")
+    keep = ex.MAX_EXPORT_ROWS, ex.MAX_EXPORT_ROWS_WIDE
+    try:
+        ex.MAX_EXPORT_ROWS, ex.MAX_EXPORT_ROWS_WIDE = 1, 1
+        a = ex.export(q, ["area_m2"])
+        assert (a["total"], a["count"], a["offset"], a["next_offset"], a["cap"]) == (2, 1, 0, 1, 1)
+        assert "rows 1 to 1 of 2 matching; the rest: the same query with offset 1 (at most 1 rows a file)" in a["sidecar"]
+        b = ex.export(q, ["area_m2"], offset=1)
+        assert (b["count"], b["next_offset"]) == (1, None) and b["csv"].split("\r\n")[1].startswith("8,")
+        assert a["csv"].split("\r\n")[1].startswith("7,")
+    finally: ex.MAX_EXPORT_ROWS, ex.MAX_EXPORT_ROWS_WIDE = keep
+    assert ex.export(q, ["area_m2"])["cap"] == 5000 and ex.export(q, q.columns[:21])["cap"] == 1000
+    for off in (-1, 10**9, "x", True):
+        try: ex.export(q, ["area_m2"], offset=off); assert False, off
+        except QueryError as e: assert "offset" in str(e)
+
+
+def test_the_same_export_gives_the_same_bytes():
+    """Two services over two preparations of the same files, and the command line twice: the same CSV and sidecar."""
+    import subprocess, export as ex
+    try: o1, o2 = ladder_fixture(), ladder_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    cols = ["area_m2", "territorial_authority", "zone_class", "sa2_name", "ground_mean_m"]
+    a, b = (ex.export(LandQuery(o, "public"), cols, region="09") for o in (o1, o2))
+    assert (a["csv"], a["sidecar"]) == (b["csv"], b["sidecar"])
+    files = []
+    for o in (o1, o2):
+        f = os.path.join(tempfile.mkdtemp(), "sites.csv")
+        r = subprocess.run([sys.executable, "-m", "export", o, f, "--columns", ",".join(cols), "--region", "Wellington Region",
+                            "--where", '[{"column": "area_m2", "op": ">", "value": 1}]'],
+                           capture_output=True, text=True, cwd=os.path.dirname(os.path.abspath(__file__)))
+        assert r.returncode == 0 and "1 of 1 parcels" in r.stdout, r.stderr
+        files.append((open(f, "rb").read(), open(f + ".txt", "rb").read()))
+    assert files[0] == files[1] and files[0][0].startswith(b"unit_id,appellation,block_id,area_m2")
+    r = subprocess.run([sys.executable, "-m", "export", o1, os.path.join(tempfile.mkdtemp(), "x.csv"), "--columns", "nzdep_decile"],
+                       capture_output=True, text=True, cwd=os.path.dirname(os.path.abspath(__file__)))
+    assert r.returncode != 0 and "refused:" in r.stderr, r.stderr
+    r = subprocess.run([sys.executable, "-m", "export", o1, os.path.join(tempfile.mkdtemp(), "x.csv"), "--columns", "area_m2", "--district", "Kapiti"],
+                       capture_output=True, text=True, cwd=os.path.dirname(os.path.abspath(__file__)))
+    assert r.returncode != 0 and "Kāpiti Coast District" in r.stderr, r.stderr
+
+
+def test_the_mcp_server_offers_export_and_the_scoped_search():
+    import importlib
+    try: out = ladder_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    os.environ["LANDQ_RESULTS"] = out
+    import server; importlib.reload(server)
+    import asyncio
+    tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
+    assert "export" in tools and "district" in tools["search"].description and "check the district plan" in tools["export"].description
+    r = server.export(["area_m2"], district="Kāpiti Coast District")
+    assert r["count"] == 1 and "Information only, not advice" in r["sidecar"] and r["csv"].startswith("unit_id,")
+    assert "unknown district" in server.export(["area_m2"], district="Kapiti")["error"]
+    assert "cannot be a search condition" in server.export(["area_m2"], where=[dict(column="nzdep_decile", op="=", value=1)])["error"]
+    assert server.search(district="047", columns=["area_m2"])["total"] == 1
+    assert "scope" not in server.search(bbox=[0, 0, 1000, 1000])                       # current callers: as before
+
+
+def test_the_free_workers_files_do_not_take_the_scope_columns():
+    """The ladder's district and region are a scope of this service only: the free Worker's build (cells, meta.json)
+    is what it was without them."""
+    try: out = ladder_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import contextlib, io, area_text
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "free"))
+    import build_cells
+    free = tempfile.mkdtemp()
+    with contextlib.redirect_stdout(io.StringIO()): build_cells.main(out, free)
+    meta = json.load(open(os.path.join(free, "meta.json"), encoding="utf-8"))
+    cell = open(os.path.join(free, "cells", sorted(os.listdir(os.path.join(free, "cells")))[0]), encoding="utf-8").readline()
+    for c in area_text.SCOPE_COLS:
+        assert c not in meta["all_columns"] and c not in meta["column_kinds"] and f'"{c}"' not in cell, c
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

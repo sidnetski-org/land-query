@@ -34,7 +34,8 @@ claude mcp add land-query --env LANDQ_RESULTS=$PWD/service/results --env LANDQ_A
 | `about` | Dataset, run and commit, audience, licence notes; with the hazard files, `credits`: each council source of the tsunami and liquefaction columns with its licence and credit |
 | `columns` | Each column's kind, meaning, sources, fit flag, licence status and whether it is served |
 | `parcel` | One parcel by LINZ parcel id or exact appellation; on the national index prepared with the area files (`prepare_national.py INDEX OUT AREAS_DIR`, T-132), each row also has `area`: SA2, town, district and NZDep2023 decile in plain words, with the source and licence. The free service's publish (`service/free/publish_free_if_changed.sh`) and the host (`LANDQ_AREAS_DIR`, `service/host/start.py`) pass the area files when both are there and stop on a half set or files of another index build. The decile is in `parcel` answers only: never a `search` condition or column |
-| `search` | Parcels in a bounding box (NZTM2000, at most 20 km across) and/or matching filters; up to 500 rows per call |
+| `search` | Parcels in a bounding box (NZTM2000, at most 20 km across) and/or matching filters; up to 500 rows per call. On the national index prepared with area files that hold the ladder's district and region (T-136), `district` or `region` (one of them): the ladder's exact name or code (Stats NZ 2023, for example "Kāpiti Coast District" or "047"; the meshblock holding the parcel's point decides), alone or with `bbox` and `where`; an unknown name is refused with the closest names. The answer then has `scope`. The four ladder columns are a scope only: never a column, a condition or in the free Worker's files |
+| `export` | The matching parcels as CSV (`columns` required, after unit_id, appellation and block_id; `where`, `bbox`, `district`, `region` as in `search`) with a sidecar text: the query, the build, each column's meaning and sources, each source's licence and fetch dates, each credit once, and the notices (information only, not advice; check the district plan and the title; the zoning, hazard, conservation and tracks caveats for the columns chosen). At most 5,000 rows a file (1,000 with more than 20 columns or any note column); `next_offset` gives the next part, up to offset 100,000. Public rules in both audiences: licence-cleared, publicly served columns only; never the decile or the meshblock code, as a column or a condition. The same query gives the same bytes |
 | `query` | Q1 to Q5 with their SQL, rows and provenance |
 
 Filters are a list of `{column, op, value}`. The ops are `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `is_null`, `not_null` and
@@ -48,6 +49,18 @@ the host from `LANDQ_TSUNAMI_DIR` and `LANDQ_LIQUEFACTION_DIR`), the national in
 `in ["Red", "Orange"]`), and the notes `tsunami_zone_note` and `liq_note`, returned with every row but never a
 condition (filter on the class). A parcel file that build.json, its fetch record (`zones.json`, `areas.json`) or the
 index build does not match stops the preparation: rebuild it with the pipeline step's `build`.
+
+## Export from the command line
+
+```bash
+cd service
+python -m export RESULTS sites.csv --columns address,zone_class,area_m2,liq_class --district "Kāpiti Coast District" \
+  --where '[{"column": "zone_class", "op": "=", "value": "residential"}, {"column": "area_m2", "op": ">=", "value": 800}]'
+```
+
+writes `sites.csv` and `sites.csv.txt` (the sidecar) and prints the counts and, for a larger result, the `--offset` of
+the next part. A result past 100,000 rows (a whole region, say) is not an export: it is a bulk extract from the national
+index, made by the owner from the release, outside the service.
 
 ## Tests
 

@@ -67,10 +67,26 @@ OPS = "=, !=, <, <=, >, >=, in, is_null, not_null, contains" + ("" if LQ.nationa
 
 @mcp.tool(description=("Parcels in an area and/or matching filters. `bbox` is [xmin, ymin, xmax, ymax] in NZTM2000 metres (at most 20 km "
                        f"across). `where` is a list of {{column, op, value}}; ops: {OPS}. Up to 500 rows per call when `columns` names "
-                       "20 or fewer columns, else 100 (the response's count says how many came); page with `offset`."))
+                       "20 or fewer columns, else 100 (the response's count says how many came); page with `offset`."
+                       + (" `district` or `region` (one, not both): the area ladder's exact name or code (Stats NZ 2023, e.g. "
+                          "\"Kāpiti Coast District\" or \"047\"; the meshblock holding the parcel's point decides), alone or "
+                          "with `bbox` and `where`; an unknown name is refused with the closest names." if LQ.scope_columns else "")))
 def search(bbox: list[float] | None = None, where: list[dict] | None = None, columns: list[str] | None = None,
-           limit: int = 100, offset: int = 0) -> dict:
-    return _call(LQ.search, bbox, where, columns, limit, offset)
+           limit: int = 100, offset: int = 0, district: str | None = None, region: str | None = None) -> dict:
+    return _call(LQ.search, bbox, where, columns, limit, offset, district=district, region=region)
+
+
+@mcp.tool(description=("Matching parcels as CSV text, for screening sites, with a sidecar text to keep beside it: the query, the "
+                       "data's build, each column's meaning and sources, each source's licence and fetch dates, each credit once, "
+                       "and the notices (information only, not advice; check the district plan and the title; the hazard and "
+                       "conservation caveats). `columns` (required) are the file's columns after unit_id, appellation and block_id; "
+                       "`where`, `bbox`, `district` and `region` as in search. At most 5,000 rows a file (1,000 with more than 20 "
+                       "columns or any note column); `next_offset` gives the next part. Licence-cleared, publicly served columns only; never the "
+                       "deprivation decile or the meshblock code."))
+def export(columns: list[str], where: list[dict] | None = None, district: str | None = None, region: str | None = None,
+           bbox: list[float] | None = None, offset: int = 0) -> dict:
+    import export as ex
+    return _call(ex.export, LQ, columns, where, district, region, bbox, offset)
 
 
 if not LQ.national:   # the national index has no precomputed queries
