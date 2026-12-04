@@ -222,6 +222,26 @@ def national_source(nf, joins):
             + " ".join(f"LEFT JOIN '{f}' j{n} USING (parcel_id)" for n, (f, cs) in enumerate(joins)) + ")")
 
 
+def check_joins(nf, joins):
+    """Before the national rows take the columns of the area ladder, walking distances and tsunami zones (T-132 review
+    finding 12, 4 Dec): a file naming a parcel twice would add rows, and area files made from another build of the index
+    (areas.json beside them names it, as prepare_national.py checks) would put stale areas on the map. Either stops the build."""
+    con = duckdb.connect()
+    for f, _ in joins:
+        n, d = con.sql(f"SELECT count(*), count(DISTINCT parcel_id) FROM '{f}'").fetchall()[0]
+        if n != d: sys.exit(f"{f}: {n - d:,} parcel ids appear more than once: the join would add rows")
+    prov_f = os.path.join(os.path.dirname(nf), "provenance.json")
+    prov = json.load(open(prov_f)) if os.path.exists(prov_f) else {}
+    for f, _ in joins:
+        meta_f = os.path.join(os.path.dirname(f), "areas.json")
+        if os.path.basename(f) != "parcel_areas.parquet" or not os.path.exists(meta_f): continue
+        meta = json.load(open(meta_f))
+        for k in ("built", "commit"):
+            a, i = meta.get(f"index_{k}"), prov.get(k)
+            if a is not None and i is not None and a != i:
+                sys.exit(f"the area files were built from the index {k} {a}, this index is {k} {i}: rebuild them (pipeline/areas.py)")
+
+
 def parcels():
     """{id: dict of values} for every parcel: the councils' results where they exist, else the national index."""
     P, stats = {}, {}
@@ -230,7 +250,9 @@ def parcels():
     pilot = None
     if NATIONAL:   # the whole country; full rows only for the pilot region (the rest keep what drawing needs)
         pilot = os.path.join(nd, "index.parquet"); nd_run = "the Greater Wellington pilot"; nf = os.path.join(NATIONAL, "index.parquet")
-    src = national_source(nf, [(f, cs) for f, cs in [(AREAS, AREA_COLS), (WALK, WALK_COLS), (TSUNAMI, TSUNAMI_COLS)] if NATIONAL and f])
+    joins = [(f, cs) for f, cs in [(AREAS, AREA_COLS), (WALK, WALK_COLS), (TSUNAMI, TSUNAMI_COLS)] if NATIONAL and f]
+    check_joins(nf, joins)
+    src = national_source(nf, joins)
     con = duckdb.connect(); rel = con.sql(f"SELECT * FROM {src}"); cols = rel.columns
     want = set(MKEYS) | set(NATIONAL_AS) | set(NOTE_FIELDS) | {"parcel_id", "appellation", "parcel_intent", "rep_x", "rep_y", "address", "territorial_authority", "water_pct"}
     keep = [c for c in cols if c in want]

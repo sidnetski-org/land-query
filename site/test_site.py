@@ -136,6 +136,27 @@ def test_zoomed_out_cells_never_average_nzdep_deciles():
     assert vals[0] == 9.0 and np.isnan(vals[1])                 # never 6.0; a cell with no decile stays empty
 
 
+def test_map_joins_refuse_duplicate_ids_and_area_files_from_another_index():
+    """T-132 review finding 12 (4 Dec): the map build joined LQ_AREAS with no check; a duplicate id added rows and
+    stale area files put another build's areas on the map."""
+    import json, pandas as pd
+    d = tempfile.mkdtemp(); nat = os.path.join(d, "nat"); ar = os.path.join(d, "areas"); os.makedirs(nat); os.makedirs(ar)
+    nf = os.path.join(nat, "index.parquet"); pd.DataFrame(dict(parcel_id=[1, 2])).to_parquet(nf)
+    json.dump(dict(built="2026-12-01", commit="abc"), open(os.path.join(nat, "provenance.json"), "w"))
+    af = os.path.join(ar, "parcel_areas.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2], sa2_name=["a", "b"])).to_parquet(af)
+    json.dump(dict(index_built="2026-12-01", index_commit="abc"), open(os.path.join(ar, "areas.json"), "w"))
+    B.check_joins(nf, [(af, ["sa2_name"])])                       # same build, unique ids: fine
+    json.dump(dict(), open(os.path.join(ar, "areas.json"), "w"))
+    B.check_joins(nf, [(af, ["sa2_name"])])                       # older area files name no build: allowed
+    json.dump(dict(index_built="2026-11-01", index_commit="old"), open(os.path.join(ar, "areas.json"), "w"))
+    try: B.check_joins(nf, [(af, ["sa2_name"])]); assert False, "stale area files must stop the build"
+    except SystemExit as e: assert "rebuild them" in str(e)
+    wf = os.path.join(d, "walk.parquet"); pd.DataFrame(dict(parcel_id=[1, 1, 2])).to_parquet(wf)
+    try: B.check_joins(nf, [(wf, [])]); assert False, "a duplicate id must stop the build"
+    except SystemExit as e: assert "more than once" in str(e)
+
+
 def test_map_data_is_gzipped_the_same_bytes_every_build():
     import gzip
     d = tempfile.mkdtemp(); a, b = os.path.join(d, "a.bin.gz"), os.path.join(d, "b.bin.gz")
