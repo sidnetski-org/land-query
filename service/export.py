@@ -77,6 +77,9 @@ CREDITS = {**{k: LINZ_CREDIT for k in ("parcels", "titles", "buildings", "addres
            "hazards": "The councils named in each tile's hazard provenance, each under CC BY 4.0 as stated on its dataset"}
 
 
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
 def _cell(v):
     """A value as CSV text: empty for unknown, JSON for lists and objects, repr-exact numbers, true/false."""
     if v is None: return ""
@@ -85,7 +88,10 @@ def _cell(v):
         if not math.isfinite(v): return ""
         return str(int(v)) if v.is_integer() and abs(v) < 1e15 else repr(v)
     if isinstance(v, (list, dict)): return json.dumps(v, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return str(v)
+    s = str(v)
+    # a text cell a spreadsheet would read as a formula (=, +, -, @, tab, CR first) gets a leading apostrophe
+    # (OWASP CSV injection; chief-of-staff review 5 Dec): names come from councils and DOC, not from us. Numbers never
+    return "'" + s if s[:1] in FORMULA_START else s
 
 
 def _dates(x, out):
@@ -168,7 +174,8 @@ def sidecar(lq, head, cols, query, scope, total, offset, n, nxt, cap, blocks, te
     L.append(f"File: {n:,} parcel{'' if n == 1 else 's'}, rows {offset + 1 if n else 0:,} to {offset + n:,} of {total:,} matching"
              + (f"; the rest: the same query with offset {nxt:,}" if nxt is not None else "") + f" (at most {cap:,} rows a file).")
     L.append("Format: UTF-8, comma-separated, one row per parcel, ordered by LINZ parcel id (unit_id); NZTM2000 metres. "
-             "Lists and objects are JSON text.")
+             "Lists and objects are JSON text. A text value that would start with =, +, -, @, a tab or a carriage return "
+             "has an apostrophe put in front, so a spreadsheet shows it as text, not a formula.")
     L.append(f"CSV sha256: {hashlib.sha256(text.encode('utf-8')).hexdigest()}")
     L.append("Query: " + json.dumps(query, ensure_ascii=False, sort_keys=True))
     if scope:

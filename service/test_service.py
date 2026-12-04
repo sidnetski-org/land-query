@@ -1574,6 +1574,16 @@ def test_an_unknown_district_or_region_is_refused_with_the_closest_names():
         except QueryError as e: assert "prepared without the area ladder's districts and regions" in str(e), e
 
 
+def test_export_cells_never_start_a_spreadsheet_formula():
+    """Regression (chief-of-staff review 5 Dec): a source's text starting with =, +, -, @, tab or CR is written with a
+    leading apostrophe, so a spreadsheet shows it as text; numbers (negative ones too) are written as they are."""
+    import export as ex
+    assert ex._cell("=HYPERLINK(\"x\")") == "'=HYPERLINK(\"x\")"
+    for bad in ("+1", "-x", "@SUM(A1)", "\tx", "\rx"): assert ex._cell(bad) == "'" + bad, bad
+    assert ex._cell(-5) == "-5" and ex._cell(-2.5) == "-2.5" and ex._cell("Lot 2 DP 58242") == "Lot 2 DP 58242"
+    assert ex._cell("") == "" and ex._cell(None) == ""
+
+
 def test_the_export_writes_the_rows_and_a_sidecar_with_sources_credits_and_notices():
     try: out = ladder_fixture()
     except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
