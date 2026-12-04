@@ -16,7 +16,8 @@ RESULTS_DIR is prepare_national.py's output (units.parquet, provenance.json, RUN
   the lowest PARCEL_ROWS ids}, by a stable hash of the appellation (the parcel tool's 20 rows and exact total);
 - meta.json: run, the area summary's wording (area_text.py), columns served (public audience only: withheld columns never leave the laptop), counts.
 Checks: under 19,500 files, none over 24 MiB (the free plan's limits), no cell over MAX_CELL_BYTES (CPU), every parcel
-in exactly one cell, the bbox columns served (a search needs them).
+in exactly one cell, the bbox columns served (a search needs them), and few small boxes over the read budget
+(density_check: DENSITY_N fixed boxes a size, from the cells' parcel counts and boxes, which no column's bytes change).
 """
 import json, math, os, sys, zlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -32,6 +33,14 @@ GRID_M = 40_000         # the idx/ squares: a bbox (at most 20 km) touches at mo
 MAX_READ = 1400         # parcels a request may read: 3-10 ms CPU measured on Cloudflare (10 ms allowed) before answers were serialised once; 1,200 refused 44% of 400 m boxes (5 Dec)
 MAX_CELL_BYTES = 1 << 20
 PARCEL_ROWS = 20        # the parcel tool's rows (landquery.py's parcel: limit=20)
+# The read budget's design (sim/chunk_sim.py): small boxes nearly always answered. Checked here on DENSITY_N boxes centred
+# on parcels picked with a fixed seed, from the idx entries alone (as the Worker's refusal: the parcels of the cells a box
+# meets). test_free.py's 21 random 100 m boxes, with this 2% limit, failed on any single refusal: about one run in five
+# at the design's 1% (deploy of 5 Dec, "1 of 21 100 m boxes refused"), whatever the build.
+DENSITY_N = 2000
+DENSITY_SEED = 20261205
+DENSITY_MAX = {50: 0.02, 200: 0.30}   # half the box side (m): most share of such boxes refused (400 m: 4-23%, 5 Dec)
+DENSITY_HALVES = (50, 200, 500)
 
 
 def name_file(appellation):
@@ -50,6 +59,41 @@ def hilbert(x, y, order):
         t = x[m].copy(); x[m] = y[m]; y[m] = t
         s >>= 1
     return d
+
+
+def reads(index, x, y, half):
+    """For boxes of side 2 * half centred on (x, y): the parcels the Worker would read for each, the sum of the parcel
+    counts of the cells (index entries [key, parcels, xmin, ymin, xmax, ymax]) whose parcel box meets it, as its
+    search() does (a cell meeting the box is in every idx square it meets, so in one the box touches)."""
+    import numpy as np
+    a = np.asarray([c[1:6] for c in index], dtype=float)
+    n, cx0, cy0, cx1, cy1 = a.T
+    x, y, out = np.asarray(x, float), np.asarray(y, float), []
+    for i in range(0, len(x), 200):   # 200 boxes x 14,500 cells a step
+        bx, by = x[i:i + 200, None], y[i:i + 200, None]
+        meet = (cx1 >= bx - half) & (cx0 <= bx + half) & (cy1 >= by - half) & (cy0 <= by + half)
+        out.append(meet @ n)
+    return np.concatenate(out).astype(np.int64) if out else np.zeros(0, np.int64)
+
+
+def density(index, uid, cx, cy, n=DENSITY_N, seed=DENSITY_SEED):
+    """{half: share of boxes refused (over MAX_READ)} for n boxes per size, centred on parcels picked with seed from the
+    parcels in unit_id order (so the same index gives the same boxes, whatever else the rows hold)."""
+    import numpy as np
+    order = np.argsort(np.asarray(uid), kind="stable")
+    pick = order[np.random.default_rng(seed).choice(len(order), min(n, len(order)), replace=False)]
+    x, y = np.asarray(cx, float)[pick], np.asarray(cy, float)[pick]
+    return {h: float(np.mean(reads(index, x, y, h) > MAX_READ)) for h in DENSITY_HALVES}
+
+
+def density_check(index, uid, cx, cy):
+    """The line to print, and raise SystemExit when a box size is refused more often than DENSITY_MAX allows."""
+    d = density(index, uid, cx, cy)
+    line = "boxes over the read budget (%d parcel-centred boxes a size, seed %d): " % (min(DENSITY_N, len(uid)), DENSITY_SEED) + \
+        ", ".join(f"{2 * h} m {d[h]:.1%}" for h in DENSITY_HALVES)
+    over = [f"{2 * h} m boxes {d[h]:.1%} refused (over {m:.0%})" for h, m in DENSITY_MAX.items() if d[h] > m]
+    if over: raise SystemExit(f"too dense for the free service's read budget ({MAX_READ} parcels): " + "; ".join(over) + "\n" + line)
+    return line
 
 
 def write_cell(path, cols, rows):
@@ -170,6 +214,7 @@ def main(results, out):
     sizes = {c[0]: os.path.getsize(os.path.join(out, "cells", c[0] + ".txt")) for c in index}
     fat = [k for k, b in sizes.items() if b > MAX_CELL_BYTES]
     if fat: raise SystemExit(f"cells over {MAX_CELL_BYTES} bytes (too slow to read on the free plan): {fat[:5]}")
+    print(density_check(index, uid, cx, cy))
     print(f"{n_all} parcels in {len(index)} cells; {len(files)} files ({len(grid)} index squares); largest cell "
           f"{max(sizes.values()) / 2**20:.2f} MiB")
 
