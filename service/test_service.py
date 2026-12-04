@@ -815,25 +815,32 @@ def test_prepare_on_the_command_line_stops_on_area_files_of_another_index_build(
         assert r.returncode != 0 and "rebuild them" in r.stderr and not os.path.exists(os.path.join(out, "units.parquet")), r.stderr
 
 
-def run_publish_free(areas):
+def run_publish_free(areas, nat=None, tsunami=None, liq=None, t=None):
     """service/free/publish_free_if_changed.sh run as it is, in a stand-in checkout (the real prepare_national.py and
-    pipeline, a deploy.sh that only notes what it was given), over national_index_dir and `areas` (a folder or None).
-    Returns (exit code, output, the prepared results folder's columns or None if nothing was deployed)."""
+    pipeline, a deploy.sh that only notes what it was given), over national_index_dir (or `nat`), `areas` (a folder or
+    None), and the tsunami and liquefaction folders `tsunami`, `liq` (None: a folder holding nothing). `t`: a folder
+    of an earlier run to run again in (its state, so its fingerprint). Returns (exit code, output, the prepared
+    results folder's columns or None if nothing was deployed)."""
     import subprocess, pyarrow.parquet as pq
-    t = tempfile.mkdtemp(); lq = os.path.join(t, "lq"); home = os.path.join(t, "home")
-    for sub in ("service/free/worker", ".venv/bin"): os.makedirs(os.path.join(lq, sub))
-    os.makedirs(home)
-    for f in ("prepare_national.py", "area_text.py"):
-        os.symlink(os.path.join(cat.ROOT, "service", f), os.path.join(lq, "service", f))
-    os.symlink(os.path.join(cat.ROOT, "pipeline"), os.path.join(lq, "pipeline"))
-    open(os.path.join(lq, ".venv/bin/python"), "w").write(f"#!/bin/sh\nexec {sys.executable} \"$@\"\n")
-    open(os.path.join(lq, "service/free/worker/deploy.sh"), "w").write('echo "$1" > "$HOME/deployed"\n')
-    os.chmod(os.path.join(lq, ".venv/bin/python"), 0o755)
-    git = ["git", "-C", lq, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-    subprocess.run(git + ["init", "-q"], check=True); subprocess.run(git + ["add", "-A"], check=True)
-    subprocess.run(git + ["commit", "-qm", "t"], check=True)
-    nat = national_index_dir(); open(os.path.join(nat, "RUN_ID"), "w").write("123\n")
+    again = t is not None and os.path.isdir(os.path.join(t, "lq"))
+    t = t or tempfile.mkdtemp(); lq = os.path.join(t, "lq"); home = os.path.join(t, "home")
+    if not again:
+        for sub in ("service/free/worker", ".venv/bin"): os.makedirs(os.path.join(lq, sub))
+        os.makedirs(home)
+        for f in ("prepare_national.py", "area_text.py"):
+            os.symlink(os.path.join(cat.ROOT, "service", f), os.path.join(lq, "service", f))
+        os.symlink(os.path.join(cat.ROOT, "pipeline"), os.path.join(lq, "pipeline"))
+        open(os.path.join(lq, ".venv/bin/python"), "w").write(f"#!/bin/sh\nexec {sys.executable} \"$@\"\n")
+        open(os.path.join(lq, "service/free/worker/deploy.sh"), "w").write('echo "$1" > "$HOME/deployed"\n')
+        os.chmod(os.path.join(lq, ".venv/bin/python"), 0o755)
+        git = ["git", "-C", lq, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(git + ["init", "-q"], check=True); subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-qm", "t"], check=True)
+    if os.path.exists(os.path.join(home, "deployed")): os.remove(os.path.join(home, "deployed"))
+    nat = nat or national_index_dir(); open(os.path.join(nat, "RUN_ID"), "w").write("123\n")
     env = dict(os.environ, HOME=home, LQ=lq, LQ_NATIONAL=nat, LQ_AREAS_DIR=areas or os.path.join(t, "no-areas"),
+               LQ_TSUNAMI=os.path.join(tsunami or os.path.join(t, "no-tsunami"), "parcel_tsunami.parquet"),
+               LQ_LIQUEFACTION=os.path.join(liq or os.path.join(t, "no-liquefaction"), "parcel_liquefaction.parquet"),
                LQ_FREE_RESULTS=os.path.join(t, "res"))
     r = subprocess.run(["bash", os.path.join(cat.ROOT, "service", "free", "publish_free_if_changed.sh")], env=env,
                        capture_output=True, text=True)
@@ -926,6 +933,244 @@ def test_about_and_get_slash_carry_the_terms_of_use():
     assert status == 200 and headers[b"content-type"].startswith(b"text/plain") and landquery.TERMS_URL in text, (status, text)
     assert "information only, not advice" in text and "without warranty" in text
     assert asyncio.run(get("HEAD"))[:1] == (200,) and asyncio.run(get("HEAD"))[2] == ""
+
+
+# ---- T-134: the tsunami and liquefaction columns in the query services (5 Dec) ----
+
+def hazard_index_dir(extra=False):
+    """national_index_dir with districts: parcel 7 in "A District" (where both made-up sources map), 8 in "B District"
+    (no source); extra: a third parcel, 9, in A District (another index)."""
+    import pandas as pd
+    d = national_index_dir()
+    df = pd.read_parquet(os.path.join(d, "index.parquet"))
+    df["territorial_authority"] = ["A District", "B District"]
+    if extra:
+        r = df.iloc[[0]].copy(); r["parcel_id"] = 9; r["appellation"] = "Lot 9 DP 1"; df = pd.concat([df, r], ignore_index=True)
+    df.to_parquet(os.path.join(d, "index.parquet"))
+    return d
+
+
+TS_SOURCE = dict(region="A region", districts=["A District"], url="https://example/tsunami/0", field="Zone",
+                 licence="CC BY 3.0 NZ (the A councils)", note="A region tsunami evacuation zones (A councils)")
+LIQ_SOURCE = dict(council="A Council", districts=["A District"], enabled=True, url="https://example/liq/8", field="Cat",
+                  date_field="Date", level="Level A (basic desktop) assessment", licence="CC BY 4.0 (A Council)",
+                  credit="Contains data from A Council, licensed under CC BY 4.0", note="A Council, Liquefaction Vulnerability Assessment (Level A)")
+
+
+def hazard_dirs(index_dir, now="2026-12-05T02:00:00Z"):
+    """The real pipeline steps over index_dir: tsunami.py and liquefaction.py fetch (from made-up areas: Red and
+    "damage is possible" over the south half of parcel 7) and build. Returns (tsunami folder, liquefaction folder)."""
+    from shapely.geometry import box
+    sys.path.insert(0, os.path.join(cat.ROOT, "pipeline"))
+    import tsunami as T, liquefaction as L
+    ts, lq = tempfile.mkdtemp(), tempfile.mkdtemp()
+    T.fetch(ts, [TS_SOURCE], read=lambda s: [("Red", box(-10, -10, 30, 15))], now=now)
+    L.fetch(lq, [LIQ_SOURCE], read=lambda s: ([("Possible", "Liquefaction Damage is Possible", box(-10, -10, 30, 15))], ["2021-11-28"]), now=now)
+    idx = os.path.join(index_dir, "index.parquet")
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()): T.build(idx, ts); L.build(idx, lq)
+    return ts, lq
+
+
+def hazard_fixture():
+    """(index folder, tsunami folder, liquefaction folder, prepared results folder) with both hazards joined."""
+    import contextlib, io
+    from prepare_national import prepare
+    d = hazard_index_dir(); ts, lq = hazard_dirs(d); out = tempfile.mkdtemp()
+    with contextlib.redirect_stdout(io.StringIO()): prepare(d, out, hazards=dict(tsunami=ts, liquefaction=lq))
+    return d, ts, lq, out
+
+
+def test_tsunami_and_liquefaction_are_served_searchable_with_their_notes_sources_and_credits():
+    """T-134 into the query services: prepared with --tsunami and --liquefaction, the six columns are served (licence
+    cleared), the classes are search conditions, the notes come back with every row but are never a condition, each
+    row's sources name the council source with its licence and credit for its tile, and `about` lists the sources and
+    credits."""
+    try: d, ts, lq_dir, out = hazard_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import landquery
+    for audience in ("public", "internal"):
+        lq = LandQuery(out, audience)
+        assert set(landquery.NOTE_ONLY) | {"tsunami_zone", "tsunami_zone_pct", "liq_class", "liq_pct"} <= set(lq.columns)
+        v7, v8 = (lq.parcel(i)["rows"][0]["values"] for i in (7, 8))
+        assert v7["tsunami_zone"] == "Red" and v7["tsunami_zone_pct"] == 50.0 and "A region tsunami evacuation zones" in v7["tsunami_zone_note"]
+        assert v7["liq_class"] == "Possible" and v7["liq_pct"] == 50.0
+        assert "Contains data from A Council, licensed under CC BY 4.0" in v7["liq_note"] and "not a substitute for a geotechnical investigation" in v7["liq_note"]
+        assert all(v8[c] is None for c in ("tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note", "liq_class", "liq_pct", "liq_note"))
+        box_ = [0, 0, 1000, 1000]
+        ids = lambda where: [r["unit_id"] for r in lq.search(bbox=box_, where=where)["rows"]]
+        assert ids([dict(column="liq_class", op="=", value="Possible")]) == [7]
+        assert ids([dict(column="tsunami_zone", op="in", value=["Red", "Orange"])]) == [7]
+        assert ids([dict(column="tsunami_zone", op="is_null")]) == [8]
+        assert ids([dict(column="liq_pct", op=">=", value=50)]) == [7]
+        rows = lq.search(bbox=box_)["rows"]   # the notes come back in a search's rows too
+        assert rows[0]["values"]["liq_note"] == v7["liq_note"] and rows[0]["values"]["tsunami_zone_note"] == v7["tsunami_zone_note"]
+        for c, op, v in [("liq_note", "contains", "Possible"), ("tsunami_zone_note", "=", "x"), ("liq_note", "not_null", None),
+                         ("tsunami_zone_note", "in", ["x"])]:
+            try: lq.search(bbox=box_, where=[dict(column=c, op=op, value=v)]); assert False, f"{c} {op} must be refused"
+            except QueryError as e: assert f"not a search condition: filter on {landquery.NOTE_ONLY[c]}" in str(e), str(e)
+        p = lq.parcel(7, columns=["tsunami_zone", "liq_class", "liq_note"])
+        assert {"parcels", "tsunami", "liquefaction"} <= set(p["sources"])
+        (t_blk,), (l_blk,) = p["sources"]["tsunami"]["by_block"]["0_0"], p["sources"]["liquefaction"]["by_block"]["0_0"]
+        assert t_blk["source"] == "A region" and t_blk["licence"] == "CC BY 3.0 NZ (the A councils)" and t_blk["fetched"] == "2026-12-05T02:00:00Z"
+        assert l_blk["source"] == "A Council" and l_blk["credit"] == LIQ_SOURCE["credit"]
+        assert p["sources"]["liquefaction"]["licence"].startswith("✅") and p["sources"]["liquefaction"]["fit"] == "use with caution"
+        a = lq.about()
+        assert "council tsunami evacuation zones" in a["dataset"] and "council liquefaction assessments" in a["dataset"]
+        assert {(c["source"], c["council"]) for c in a["credits"]} == {("tsunami", "A region"), ("liquefaction", "A Council")}
+        assert LIQ_SOURCE["credit"] in a["licence_note"] and "A region (CC BY 3.0 NZ (the A councils))" in a["licence_note"]
+        cm = lq.describe_columns()
+        assert cm["liq_class"]["kind"] == "derived" and cm["liq_note"]["kind"] == "published" and cm["liq_class"]["licence_cleared"]
+        assert "geotechnical" in cm["liq_class"]["meaning"] and "never a search condition" in cm["liq_note"]["meaning"]
+    # without the hazard files: no such columns, no credits
+    assert "credits" not in LandQuery(national_fixture(), "public").about()
+
+
+def test_hazard_files_are_taken_only_as_a_whole_set():
+    """As the area files: all three files joined; none skipped with a warning only with --*-if-present; a set cut short
+    (a fetch never built, a parcel file without its record) always stops."""
+    import contextlib, io
+    from prepare_national import hazard_files, HAZARDS
+    for kind, h in HAZARDS.items():
+        need = (h["file"], "build.json", h["record"])
+        assert hazard_files(kind, None) is None
+        a = tempfile.mkdtemp()
+        try: hazard_files(kind, a); assert False, "an empty folder given plainly must stop"
+        except SystemExit as e: assert "missing" in str(e) and h["builder"] in str(e)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err): assert hazard_files(kind, a, True) is None
+        assert f"warning: no {kind} files" in err.getvalue() and f"without the {kind} columns" in err.getvalue()
+        for only in need:
+            for n in need:
+                if n != only: open(os.path.join(a, n), "w").write("x")
+            for if_present in (False, True):
+                try: hazard_files(kind, a, if_present); assert False, f"{kind} without {only} must stop"
+                except SystemExit as e: assert f"{only} missing" in str(e) and "rebuild them" in str(e)
+            for n in need:
+                if os.path.exists(os.path.join(a, n)): os.remove(os.path.join(a, n))
+        for n in need: open(os.path.join(a, n), "w").write("x")
+        assert hazard_files(kind, a) == a and hazard_files(kind, a, True) == a
+
+
+def refused(index_dir, **hazards):
+    """prepare's message when it refuses these hazard folders (and that it wrote nothing), else None."""
+    import contextlib, io
+    from prepare_national import prepare
+    out = os.path.join(tempfile.mkdtemp(), "res")
+    try:
+        with contextlib.redirect_stdout(io.StringIO()): prepare(index_dir, out, hazards=hazards)
+    except SystemExit as e:
+        assert not os.path.exists(os.path.join(out, "units.parquet")), "refused files must stop before anything is written"
+        return str(e)
+    return None
+
+
+def test_stale_or_mismatched_hazard_files_are_refused_loudly():
+    """Each check: a parcel named twice, a parcel file build.json does not describe, a refetch since the parcels were
+    placed, another build of the index, and (whatever build.json says) parcels that are not exactly the index's in the
+    districts the sources cover. An older build.json (no index, sources or sha256) passes on the last check alone."""
+    import pandas as pd
+    try: d, ts, lq, _ = hazard_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import shutil
+    def copy(src): t = tempfile.mkdtemp(); shutil.rmtree(t); shutil.copytree(src, t); return t
+    assert refused(d, tsunami=ts, liquefaction=lq) is None
+    # a parcel twice
+    t = copy(ts); f = os.path.join(t, "parcel_tsunami.parquet"); df = pd.read_parquet(f); pd.concat([df, df]).to_parquet(f)
+    assert "appear more than once" in refused(d, tsunami=t)
+    # a file build.json does not describe (copied in by hand, or a build cut short)
+    t = copy(lq); f = os.path.join(t, "parcel_liquefaction.parquet"); df = pd.read_parquet(f); df["liq_class"] = "High"; df.to_parquet(f)
+    assert "not the file build.json describes" in refused(d, liquefaction=t)
+    # refetched since the parcels were placed (the map's publish places them again; until then, refused)
+    t = copy(ts); z = json.load(open(os.path.join(t, "zones.json"))); z["A region"]["fetched"] = "2027-01-05T02:00:00Z"
+    json.dump(z, open(os.path.join(t, "zones.json"), "w"))
+    m = refused(d, tsunami=t); assert "placed with other fetches" in m and "zones.json" in m and "pipeline/tsunami.py build" in m
+    # a source failing this month has no parcels any more (its districts go empty): the file still names them
+    t = copy(lq); a = json.load(open(os.path.join(t, "areas.json"))); a["A Council"]["failed"] = "down"
+    json.dump(a, open(os.path.join(t, "areas.json"), "w"))
+    assert "placed with other fetches" in refused(d, liquefaction=t)
+    # another build of the index
+    t = copy(ts); b = json.load(open(os.path.join(t, "build.json"))); b["index_commit"] = "old"
+    json.dump(b, open(os.path.join(t, "build.json"), "w"))
+    assert "placed on the index commit old, this index is commit abc" in refused(d, tsunami=t)
+    # an older build.json (before 5 Dec: counts only) passes on this index, and is refused on another one
+    for src in (ts, lq):
+        t = copy(src); b = json.load(open(os.path.join(t, "build.json")))
+        json.dump({k: b[k] for k in ("counts", "stale", "seconds")}, open(os.path.join(t, "build.json"), "w"))
+        kind = "tsunami" if src == ts else "liquefaction"
+        assert refused(d, **{kind: t}) is None
+        m = refused(hazard_index_dir(extra=True), **{kind: t})
+        assert "is not this index's" in m and "1 of those are not in it" in m, m
+
+
+def test_prepare_on_the_command_line_takes_the_hazard_folders():
+    """--tsunami DIR --tsunami-if-present (and --liquefaction): joined when there, skipped with a warning when the
+    folder holds nothing, refused when stale, and a flag without its folder is a usage error."""
+    import subprocess
+    try: d = hazard_index_dir(); ts, lq = hazard_dirs(d)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import pyarrow.parquet as pq
+    run = lambda *a: subprocess.run([sys.executable, os.path.join(cat.ROOT, "service", "prepare_national.py"), d, *a], capture_output=True, text=True)
+    out = tempfile.mkdtemp()
+    r = run(out, "--tsunami", ts, "--tsunami-if-present", "--liquefaction", lq, "--liquefaction-if-present")
+    assert r.returncode == 0 and "tsunami: 1 parcels joined" in r.stdout, r.stderr
+    assert {"tsunami_zone", "tsunami_zone_note", "liq_class", "liq_note"} <= set(pq.read_schema(os.path.join(out, "units.parquet")).names)
+    out = tempfile.mkdtemp()
+    r = run(out, "--tsunami", tempfile.mkdtemp(), "--tsunami-if-present")
+    assert r.returncode == 0 and "warning: no tsunami files" in r.stderr and "tsunami_zone" not in pq.read_schema(os.path.join(out, "units.parquet")).names
+    r = run(tempfile.mkdtemp(), "--liquefaction-if-present")
+    assert r.returncode != 0 and "--liquefaction-if-present needs --liquefaction DIR" in r.stderr
+    b = json.load(open(os.path.join(lq, "build.json"))); b["index_built"] = "2026-01-01"; json.dump(b, open(os.path.join(lq, "build.json"), "w"))
+    out = os.path.join(tempfile.mkdtemp(), "res")
+    r = run(out, "--liquefaction", lq, "--liquefaction-if-present")
+    assert r.returncode != 0 and "placed on the index built 2026-01-01" in r.stderr and not os.path.exists(os.path.join(out, "units.parquet"))
+
+
+def test_the_free_services_publish_passes_the_hazard_files_and_republishes_when_they_change():
+    """The nightly publish: both parcel files joined (through prepare_national.py's command line), its fingerprint
+    covers them (a new build of either publishes again; nothing new does not), and stale files stop it before deploying."""
+    import shutil
+    if not shutil.which("git"): print("SKIPPED without git"); return
+    try: d = hazard_index_dir(); ts, lq = hazard_dirs(d)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    t = tempfile.mkdtemp()
+    code, log, cols = run_publish_free(None, nat=d, tsunami=ts, liq=lq, t=t)
+    assert code == 0 and cols and {"tsunami_zone", "tsunami_zone_note", "liq_class", "liq_pct", "liq_note"} <= set(cols), log
+    code, log, cols = run_publish_free(None, nat=d, tsunami=ts, liq=lq, t=t)
+    assert code == 0 and cols is None and "nothing changed" in log, log
+    f = os.path.join(lq, "parcel_liquefaction.parquet"); os.utime(f, (os.path.getmtime(f) + 5,) * 2)   # placed again
+    code, log, cols = run_publish_free(None, nat=d, tsunami=ts, liq=lq, t=t)
+    assert code == 0 and cols and "liq_class" in cols, log
+    z = json.load(open(os.path.join(ts, "zones.json"))); z["A region"]["fetched"] = "2027-01-05T02:00:00Z"   # refetched, not placed
+    json.dump(z, open(os.path.join(ts, "zones.json"), "w"))
+    code, log, cols = run_publish_free(None, nat=d, tsunami=ts, liq=lq, t=t)
+    assert code != 0 and cols is None and "placed with other fetches" in log, log
+    code, log, cols = run_publish_free(None, nat=d)   # no hazard files: published without them, saying so
+    assert code == 0 and cols and "tsunami_zone" not in cols and "warning: no tsunami files" in log and "warning: no liquefaction files" in log, log
+
+
+def test_the_hosted_service_prepares_with_the_hazard_files_when_present():
+    """service/host/start.py: LANDQ_TSUNAMI_DIR and LANDQ_LIQUEFACTION_DIR are joined; a new build of either prepares
+    again (TAG.txt names their build.json); stale files stop the start."""
+    try: d = hazard_index_dir(); ts, lq = hazard_dirs(d)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    sys.path.insert(0, os.path.join(cat.ROOT, "service", "host"))
+    import start
+    t = tempfile.mkdtemp(); start.OUT = os.path.join(t, "results")
+    assets = {n: "file://" + os.path.join(d, n) for n in ("index.parquet", "provenance.json")}
+    json.dump({}, open(os.path.join(d, "run.json"), "w")); assets["run.json"] = "file://" + os.path.join(d, "run.json")
+    start.prepare_release("national-x", assets, None)
+    assert "liq_class" not in LandQuery(start.OUT, "public").all_columns
+    start.prepare_release("national-x", assets, None, ts, lq)
+    tag = open(os.path.join(start.OUT, "TAG.txt")).read()
+    assert tag.startswith("national-x liquefaction ") and " tsunami " in tag
+    v = LandQuery(start.OUT, "public").parcel(7)["rows"][0]["values"]
+    assert v["liq_class"] == "Possible" and v["tsunami_zone"] == "Red"
+    b = json.load(open(os.path.join(ts, "build.json"))); b["index_commit"] = "old"; json.dump(b, open(os.path.join(ts, "build.json"), "w"))
+    try: start.prepare_release("national-x", assets, None, ts, lq); assert False, "stale tsunami files must stop the start"
+    except SystemExit as e: assert "placed on the index commit old" in str(e)
+    assert "LANDQ_TSUNAMI_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
+    assert "LANDQ_LIQUEFACTION_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
 
 
 if __name__ == "__main__":

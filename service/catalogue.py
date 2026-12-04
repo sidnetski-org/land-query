@@ -170,6 +170,10 @@ NATIONAL_COLUMN_SOURCES = [
     # the area ladder (T-132, pipeline/areas.py): the meshblock holding the parcel's point, and its NZDep2023 decile
     (r"mb2023|sa2_2023|sa2_name|urban_rural_name", ["parcels", "meshblocks"]),
     (r"nzdep_decile", ["parcels", "meshblocks", "nzdep"]),
+    # the hazard join files (T-134, prepare_national.py --tsunami / --liquefaction): each council source is named in
+    # the `tsunami` and `liquefaction` provenance entries, with its licence, credit and fetch date
+    (r"tsunami_zone|tsunami_zone_pct|tsunami_zone_note", ["parcels", "tsunami"]),
+    (r"liq_class|liq_pct|liq_note", ["parcels", "liquefaction"]),
 ]
 
 

@@ -27,6 +27,10 @@ NOT_FILTERABLE = {"nzdep_decile", "mb2023"}
 # ... and not in a search's rows either: a page of rows in a small box is the same list, filtered by the caller; and a
 # meshblock has one decile, so its code is a decile too (free-service review 5 Dec, finding 4). `parcel` shows them.
 PARCEL_ONLY = {"nzdep_decile", "mb2023"}   # mb2023 too: joined to NZDep's meshblock table it is the decile (re-review 5 Dec)
+# a hazard's note (T-134): long free text, read with the parcel's class, never a search condition; the class is the
+# condition (liq_class = 'Possible', tsunami_zone in [...]). Returned in parcel answers and search rows alike.
+NOTE_ONLY = {"tsunami_zone_note": "tsunami_zone", "liq_note": "liq_class"}
+HAZARD_KEYS = ("tsunami", "liquefaction")   # their provenance entries name each council source and its credit
 MAX_OFFSET = 100_000
 MAX_BBOX_M = 20_000          # a box at most 20 km across (T-59: promised, now enforced)
 WIDE_COLUMNS = 20            # asking for more columns than this counts as asking for all of them
@@ -93,14 +97,25 @@ class LandQuery:
                     "the sources (and with the council) before relying on them. Provided as is, without warranty of any kind.",
             contact="https://github.com/sidnetski/land-query (issues)", terms=TERMS_URL,
             boundary=self.council.ABOUT["boundary"], empty_values=self.council.ABOUT["empty_values"],   # per council (twelfth review)
-            provenance_available=bool(self.prov))
+            provenance_available=bool(self.prov), **({"credits": self.credits()} if self.credits() else {}))
+
+    def credits(self):
+        """Each council source of the hazard columns (T-134) with its licence and the credit it asks for, from the
+        provenance prepare_national.py wrote; [] when prepared without them."""
+        out = []
+        for k in HAZARD_KEYS if self.national else ():
+            for name, e in sorted(((self.prov.get(k) or {}).get("sources") or {}).items()):
+                out.append(dict(source=k, council=name, licence=e.get("licence"), credit=e.get("credit"), fetched=e.get("fetched"),
+                                **({"as_of": e["as_of"]} if e.get("as_of") else {})))
+        return out
 
     NATIONAL_NAMES = [("parcels", "LINZ parcels"), ("titles", "titles (counted, never listed)"), ("buildings", "building outlines"),
                       ("addresses", "addresses"), ("roads", "road parcels"), ("nonprimary", "easements and covenants"),
                       ("coast", "coastline"), ("land", "land outline"), ("lakes_rivers", "lakes and rivers"),
                       ("localities", "localities"), ("elevation", "LiDAR and the 8 m elevation model"),
                       ("districts", "Stats NZ district boundaries"), ("zoning", "council district plan zones (open licence)"), ("hazards", "council flood and coastal hazard areas (open licence)"),
-                      ("meshblocks", "Stats NZ 2023 meshblocks and areas (SA2, town)"), ("nzdep", "the NZDep2023 deprivation index (University of Otago)")]
+                      ("meshblocks", "Stats NZ 2023 meshblocks and areas (SA2, town)"), ("nzdep", "the NZDep2023 deprivation index (University of Otago)"),
+                      ("tsunami", "council tsunami evacuation zones (open licence)"), ("liquefaction", "council liquefaction assessments (open licence)")]
 
     def dataset_sources(self):
         """The sources these results were built from: for the national index, those its provenance records (a build
@@ -114,7 +129,10 @@ class LandQuery:
               (["the University of Otago (NZDep2023)"] if "nzdep" in self.prov else []) + \
               (["the councils named in each tile's zoning and hazard provenance"] if ("zoning" in self.prov or "hazards" in self.prov) else []) + \
               (["Geographx (8 m elevation model)"] if "elevation" in self.prov else [])
-        return "CC BY 4.0: attribute " + ", ".join(who) + "."
+        # the hazard sources' own licences and credits (T-134): Wairarapa's zones are CC BY 3.0 NZ, so named one by one
+        own = [f"{c['council']} ({c['licence']})" if c["source"] == "tsunami" else c["credit"] for c in self.credits()]
+        return "CC BY 4.0: attribute " + ", ".join(who) + "." + (
+            " Tsunami zones and liquefaction: " + "; ".join(own) + " (see `credits`)." if own else "")
 
     def describe_columns(self, contains=None):
         if contains is not None and not isinstance(contains, str): raise QueryError("contains is text to look for in column names and meanings")
@@ -267,6 +285,7 @@ class LandQuery:
         if c not in self.all_columns: raise QueryError(f"unknown column {c!r}")
         if c in self.withheld: raise QueryError(f"{c} is withheld in public mode, so it cannot be filtered on ({self._why(c)})")
         if c in NOT_FILTERABLE: raise QueryError(f"{c} is shown with each parcel but cannot be a search condition: it describes the neighbourhood, and searching by it would list addresses by deprivation")
+        if c in NOTE_ONLY: raise QueryError(f"{c} is a note to read with each parcel, not a search condition: filter on {NOTE_ONLY[c]}")
         q = f'"{c}"'
         if op in OPS: return f"{q} {OPS[op]} ?", [v]
         if op == "in":
