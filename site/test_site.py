@@ -5,6 +5,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.argv = [sys.argv[0], "/nonexistent"]
 spec = importlib.util.spec_from_file_location("build_map", os.path.join(HERE, "build_map.py"))
 B = importlib.util.module_from_spec(spec); spec.loader.exec_module(B)
+sys.path.insert(0, HERE)
+from test_popup import *   # the panel's area block (T-132 step 2b): node only, also runnable on its own
 
 
 def test_only_the_sea_part_of_a_part_water_parcel_is_drawn_as_water():
