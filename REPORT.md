@@ -1,42 +1,56 @@
-# REPORT: T-134 follow-ups, previous hazards for the national build and a SOURCES row for tsunami (worker session, 4–5 Dec 2026)
+# REPORT: T-134, previous hazards for the national build from an artifact, not a release (worker session, 5 Dec 2026)
 
-Branch `worker/20261204-2338`, fast-forwarded onto `worker/20261204-2238` (its parent was this branch's start), so it holds T-134 and these commits on top. Code and docs only: no network, no deploys, workflow not run or turned on. `build_map.py` was not touched.
+Branch `worker/20261204-2342`, reset to `worker/20261204-2338` (the reviewed branch; it was a fast-forward from this branch's start) with one commit on top. This is option (c) from the last report, chosen by the chief of staff on 4 Dec: no releases, no secrets. Code and docs only. No network, no deploys, and the workflow was not run or turned on. `build_map.py` was not touched.
 
 ## What changed
-1. **`national.yml`, bulk job: new step "Last release's hazard areas"**, after `pip install` and before `bulk.py`.
-   - It runs `gh release view` / `gh release download` (latest release of `${{ github.repository }}`, `GH_TOKEN` = workflow token, patterns `hazards.parquet` and `hazards.json`) into `$GITHUB_WORKSPACE/prev-hazards`. That folder sits outside `bulk/`, so it is never uploaded.
-   - On success it sets `LQ_HAZARDS_PREV` (the folder) and `LQ_HAZARDS_PREV_FROM` ("release TAG of REPO") through `$GITHUB_ENV`.
-   - It goes on without them (first run) in three cases: no release, a failed download (for example, no matching assets), or a missing or empty file. It prints a `::warning::` with the reason and sets `LQ_HAZARDS_PREV_FROM=none (reason)`. The step itself never fails.
-   - Nothing else in the workflow changed.
-2. **The manifest records it.** `hazards.previous_from()` returns `LQ_HAZARDS_PREV_FROM`, else "folder <LQ_HAZARDS_PREV>", else "none (LQ_HAZARDS_PREV not set)". `bulk.py` writes it as `manifest["hazards"]["previous"]`.
-3. **SOURCES.md, "Register: national index": a row for `tsunami_zone`, `tsunami_zone_pct` and `tsunami_zone_note`**, after `hazards` and in the same style. It covers:
-   - the four sources in `tsunami.py` `SOURCES` (Wairarapa, Marlborough, Nelson Tasman, Christchurch) and each licence as recorded there (Wairarapa CC BY 3.0 NZ, the others CC BY 4.0);
-   - the monthly refetch from the laptop, with stale regions kept and marked "as of";
-   - the 10% / 1,000 m² rule, Outside versus empty, and own district only;
-   - the regions held back or left out on licence.
-4. **TASKS.md:** the T-134 progress note is updated.
+1. **`national.yml`, bulk job, new step "Keep this run's hazard areas for the next run"** (`actions/upload-artifact@v4`), placed right after the `bulk.py` step.
+   - Artifact `hazards-prev` holds only `bulk/hazards.parquet` and `bulk/hazards.json`, at the artifact's root. It is kept for 90 days.
+   - It runs only when both files exist: `if: hashFiles('bulk/hazards.parquet') != '' && hashFiles('bulk/hazards.json') != ''`, plus `if-no-files-found: error`.
+2. **The step "Last release's hazard areas" is replaced by "Last run's hazard areas"** (same place: after `pip install`, before `bulk.py`).
+   - It runs `gh run list -R $REPO -w national.yml -b $BRANCH --status success -L 5 --json databaseId,createdAt` and takes the newest run, never this run itself (`GITHUB_RUN_ID`). It then runs `gh run download ID -R $REPO -n hazards-prev -D $GITHUB_WORKSPACE/prev-hazards`.
+   - `GH_TOKEN` is `github.token`. The job already has `actions: read`. `BRANCH` is `github.event.repository.default_branch`, or `main` if the event doesn't carry it.
+   - The JSON is read with `python3` (set up two steps earlier).
+   - On success it sets `LQ_HAZARDS_PREV` to the folder and `LQ_HAZARDS_PREV_FROM` to "run ID of REPO (createdAt)".
+   - Otherwise it prints a `::warning::` and sets `LQ_HAZARDS_PREV_FROM=none (why)`. The cases are:
+     - the run list fails;
+     - there is no earlier successful run;
+     - the download fails, for example because the artifact is missing or expired;
+     - a file is missing or empty.
+   - The step never fails. No releases are used anywhere.
+3. **Wording.** The `hazards.previous_from()` docstring and the T-134 note in TASKS.md now describe the artifact instead of a release. No code logic changed outside the workflow.
 
 ## How I checked it
-Python: `/usr/local/lib/claude-worker/venv-landquery/bin/python -m pytest`. All pass: **pipeline 181** (177 + 4 new), **service 47**, **site 30**. `python3 test_national.py` without pytest, as the share job runs it, still passes; the new tests sit below its `__main__` runner, like the other T-134 tests, and need no pytest import.
+Python: `/usr/local/lib/claude-worker/venv-landquery/bin/python -m pytest`. All pass: **pipeline 181, service 47, site 30**. `python test_national.py` without pytest, as the share job runs it, also passes.
 
-The new tests are in `pipeline/test_national.py`:
-- **Step order.** `test_national_workflow_fetches_last_release_hazards_before_bulk` reads the bulk job's steps and checks the order pip install < this step < `bulk.py` < upload. It also checks the token and repository, that the folder is outside `bulk/`, and that no other job touches `LQ_HAZARDS_PREV`.
-  - The venv has no YAML parser (no pyyaml or ruamel), and I can't install one, so the steps are read by indentation. If PyYAML is installed, the test also parses the whole file and checks that both readings agree.
-  - Mutation check: with the step moved after `bulk.py`, the test fails.
-- **The step's own shell script**, run with a stand-in `gh`:
-  - a release with both files sets `LQ_HAZARDS_PREV`;
-  - no release, no matching assets, or one file missing: no `LQ_HAZARDS_PREV`, a warning, and the reason in `LQ_HAZARDS_PREV_FROM`.
-- **`fetch_all` from the environment.** `test_fetch_all_keeps_a_failing_source_from_LQ_HAZARDS_PREV`: with `LQ_HAZARDS_PREV` pointing at a fixture folder of last month's files, a failing source is kept (stale, with its old date and count) and the other source is fresh. Without the folder the source fails as before. It also checks `previous_from()`.
+Tests in `pipeline/test_national.py`:
+- **`test_national_workflow_fetches_last_runs_hazards_before_bulk_and_keeps_its_own`** checks:
+  - the step order: pip < previous-hazards step < `bulk.py` < `hazards-prev` upload;
+  - that the upload holds only the two files, has retention 90 and the both-files `if`;
+  - the `gh run list` and `gh run download` flags, the token, the repository and the default branch;
+  - that the step has no "release", no secrets and no `continue-on-error`;
+  - that no other job touches `LQ_HAZARDS_PREV` or `hazards-prev`.
+- **The step's own script, run under `bash -e -o pipefail` (as Actions runs it) with a stand-in `gh`** that logs its calls:
+  - a run with the artifact: the folder and FROM are set, and the exact `gh` calls are checked;
+  - this run listed as successful: the next run is taken instead;
+  - no successful run;
+  - the run list fails;
+  - the artifact is missing;
+  - a file is missing;
+  - a file is empty.
+  - Each failure case gives a warning and `none (why)`, with no `LQ_HAZARDS_PREV`.
+- **Mutation checks.** A test fails when any one of these is broken:
+  - the self-run filter;
+  - the `-n hazards-prev`;
+  - retention 90;
+  - the upload's `if`;
+  - the no-run branch.
+- **YAML.** The system `python3` has PyYAML. Its parse of every job's steps (name, uses, run) is identical to the test's indentation reader. The upload step parses to `with: {name: hazards-prev, path: "bulk/hazards.parquet\nbulk/hazards.json\n", retention-days: 90, if-no-files-found: error}`.
 
 ## Needs lead
-1. **No release holds `hazards.parquet`/`hazards.json` yet, so this step will always take the "none" path.**
-   - `national.yml` publishes no releases. It leaves only artifacts: `bulk`, which holds the hazards files but is kept 2 days, and `national-index`, kept 30 days.
-   - Releases are made on the laptop by `service/laptop/national_publish.sh`, in the **private** `sidnetski/land-query-data`, with only `index.parquet`, `provenance.json` and `run.json`.
-   - The public repo's workflow token cannot read another, private repo's releases.
-   - To make the step useful, the lead or owner should choose one of these:
-     - (a) Have `national_publish.sh` also attach the run's hazards files to a release that the workflow token can read. That means a release in the public `sidnetski/land-query`; the data is CC BY council data, but it is publishing, so it needs a yes.
-     - (b) Point the step at `sidnetski/land-query-data` with a secret token that can read it (an account and secret change).
-     - (c) Instead, upload a small `hazards` artifact from the bulk job with 90-day retention, and download it from the last successful run (`actions: read` is already granted). No secrets and no releases, but it changes the step from "release" to "artifact".
-   - I recommend (c). I did not do it because the brief said releases and "workflow otherwise unchanged".
-2. **Monthly tsunami refetch.** The repo still has nothing that runs `tsunami.py fetch` monthly. The SOURCES row states the lead's description ("refetched monthly from the laptop"). Please confirm that the laptop timer exists and uses `~/work/projects/land-query-tsunami`.
-3. **Practices README/CHANGELOG** (AGENTS.md) not checked: no network.
+1. **The first run after this has nothing to keep.** No earlier run uploaded `hazards-prev`, so the monthly run after the merge logs "none (run N: no valid artifacts…)". From the run after that, it works.
+2. **Only the newest successful run is tried, as briefed.** A newer successful run that made no `hazards-prev` hides an older one that did. Such runs are a `merge_run`/`bulk_run` dispatch, or a run where bulk.py wrote no hazards. The build then goes on without previous hazards, with a warning.
+   - If you want it, a small change would try each of the 5 listed runs in turn until one has the artifact. I did not make it, because it goes beyond the brief.
+   - A `stop_after_bulk` test run that succeeds also uploads `hazards-prev`, and it becomes "last month's". That is real fetched data, so it is fine, but worth knowing.
+3. **The workflow stays as it was on GitHub.** I did not run it, dispatch it or turn it on, and its `schedule:` line is unchanged.
+4. **Still open from the last report:** confirm that the laptop's monthly `tsunami.py fetch` timer exists.
+5. **Practices README/CHANGELOG** (AGENTS.md) not checked: no network.
