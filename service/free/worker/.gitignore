@@ -1,1 +1,5 @@
 public/
+public.new/
+public.prev/
+.dev.log
+.wrangler/

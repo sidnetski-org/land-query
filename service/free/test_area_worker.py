@@ -5,6 +5,7 @@ import json, os, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import area_text
+import landquery   # the lists of columns shown with a parcel only, as build_cells.py writes them into meta.json
 
 COLS = ["unit_id", "appellation", "block_id", "geometry_source", "territorial_authority"] + area_text.AREA_COLS + \
        ["bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax"]
@@ -23,7 +24,8 @@ def assets(with_area=True):
               "fit": "fit", "licence_cleared": True} for c in COLS}
     meta = {"run": "test", "all_columns": COLS, "columns": COLS, "withheld": [], "why": {}, "about": {"run": "test"},
             "column_meta": cm, "sources": {k: {"dataset": k, "licence": "✅ CC BY 4.0", "has_prov": True} for k in ("parcels", "meshblocks", "nzdep")},
-            "id_files": 1, "name_files": 1}
+            "id_files": 1, "name_files": 1, "grid_m": 20000, "max_read": 1500,
+            "not_filterable": sorted(landquery.NOT_FILTERABLE), "parcel_only": sorted(landquery.PARCEL_ONLY), "text_columns": []}
     if with_area: meta["area"] = area_text.meta()
     json.dump(meta, open(os.path.join(d, "meta.json"), "w"), ensure_ascii=False)
     return d

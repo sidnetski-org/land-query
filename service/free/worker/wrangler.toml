@@ -4,6 +4,9 @@
 name = "landquery-mcp"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
+account_id = "9cbf3827e57103cd36874ef293e78241"   # Sid's account (pinned: review, 5 Dec)
+# workers.dev for now (not announced). Before it is announced: landquery.sidnetski.com/mcp behind a rate-limiting rule,
+# and workers_dev = false: the free plan's 100,000 requests a day are shared by every Worker on the account (review 5 Dec).
 workers_dev = true
 
 [assets]

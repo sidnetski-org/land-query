@@ -1,19 +1,37 @@
 #!/usr/bin/env bash
 # deploy.sh RESULTS_DIR: build the free query service's files from a prepared national index (prepare_national.py
-# output) and deploy the Worker `landquery-mcp` on Sid's free Cloudflare account (no card). Checks the free plan's
-# limits (under 19,500 files, none over 24 MiB; build_cells.py checks too) and, before deploying, compares a local copy
-# with service/landquery.py (test_free.py). NOT PUBLIC until its fresh-eyes review (project review rule): until then run
-# only with LQ_FREE_DEPLOY=yes, set by hand.
+# output) and deploy the Worker `landquery-mcp` on Sid's free Cloudflare account (no card). build_cells.py checks the
+# free plan's limits (under 19,500 files, none over 24 MiB, no cell over 1 MiB). Before deploying, a local copy is
+# compared with service/landquery.py (test_free.py); after deploying, the live one is (LIVE_URL, small N).
+# Refuses unless LQ_FREE_DEPLOY=yes, and unless the service's code is committed (what ships is a reviewed commit).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); lq=$(cd "$here/../../.." && pwd); res=$(cd "$1" && pwd)
 W=${WRANGLER:-$HOME/work/seal-relay/node_modules/.bin/wrangler}
-[ "${LQ_FREE_DEPLOY:-}" = yes ] || { echo "not deploying: the free service waits for its review (set LQ_FREE_DEPLOY=yes)"; exit 1; }
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"; [ -n "${dev:-}" ] && kill "$dev" 2>/dev/null || true' EXIT
-"$lq/.venv/bin/python3" "$lq/service/free/build_cells.py" "$res" "$tmp/cells"
-rm -rf "$here/public"; cp -al "$tmp/cells" "$here/public" 2>/dev/null || cp -a "$tmp/cells" "$here/public"
-( cd "$here" && "$W" dev --local --port 8799 --ip 127.0.0.1 > "$tmp/dev.log" 2>&1 ) & dev=$!
-for i in $(seq 1 60); do curl -sf -m 2 http://127.0.0.1:8799/health >/dev/null && break; sleep 2; done
-"$lq/.venv/bin/python3" "$lq/service/free/test_free.py" "$res" http://127.0.0.1:8799/mcp 100
-kill "$dev"; dev=
-( cd "$here" && "$W" deploy )
-echo "deployed: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run"][:80])' "$here/public/meta.json")"
+PORT=8799
+[ "${LQ_FREE_DEPLOY:-}" = yes ] || { echo "not deploying: set LQ_FREE_DEPLOY=yes"; exit 1; }
+git -C "$lq" diff --quiet HEAD -- service/free/worker/src service/free/worker/wrangler.toml service/free/build_cells.py \
+  service/landquery.py service/area_text.py service/server_text.py service/catalogue.py \
+  || { echo "not deploying: the service's code has uncommitted changes"; exit 1; }
+commit=$(git -C "$lq" rev-parse --short HEAD)
+if curl -s -m 2 -o /dev/null "http://127.0.0.1:$PORT/"; then echo "port $PORT is in use (an old dev server?)"; exit 1; fi
+dev=
+cleanup() { [ -n "$dev" ] && kill "$dev" 2>/dev/null; rm -rf "$here/public.new" "$here/public.prev"; }
+trap cleanup EXIT
+# build beside the live files (never in /tmp: about 1.3 GB), then swap; a failed test puts the previous files back
+rm -rf "$here/public.new" "$here/public.prev"
+"$lq/.venv/bin/python3" "$lq/service/free/build_cells.py" "$res" "$here/public.new"
+[ -d "$here/public" ] && mv "$here/public" "$here/public.prev"
+mv "$here/public.new" "$here/public"
+( cd "$here" && exec "$W" dev --local --port $PORT --ip 127.0.0.1 > "$here/.dev.log" 2>&1 ) & dev=$!
+for i in $(seq 1 60); do curl -sf -m 2 "http://127.0.0.1:$PORT/health" >/dev/null && break; sleep 2; done
+if ! "$lq/.venv/bin/python3" "$lq/service/free/test_free.py" "$res" "http://127.0.0.1:$PORT/mcp" 100; then
+  echo "local test failed: previous files restored, nothing deployed"
+  rm -rf "$here/public"; [ -d "$here/public.prev" ] && mv "$here/public.prev" "$here/public"
+  exit 1
+fi
+kill "$dev"; wait "$dev" 2>/dev/null || true; dev=
+( cd "$here" && "$W" deploy --message "land-query $commit" )
+echo "deployed $commit: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["run"][:80])' "$here/public/meta.json")"
+if [ -n "${LIVE_URL:-}" ]; then
+  "$lq/.venv/bin/python3" "$lq/service/free/test_free.py" "$res" "$LIVE_URL" 20 || { echo "LIVE CHECK FAILED"; exit 2; }
+fi

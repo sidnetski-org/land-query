@@ -5,23 +5,31 @@ RESULTS_DIR is prepare_national.py's output (units.parquet, provenance.json, RUN
 - cells/<key>.json: parcels whose box centre falls in a quadtree cell, split until a cell holds at most CELL_MAX
   parcels (700: about 10,000 cells, each under ~700 KB, so the files fit the free plan's 20,000); {"cols": [...], "rows": [[...], ...]} with raw stored values (the Worker formats them as
   service/landquery.py's _value does), rows ordered by unit_id;
-- cells.json: every cell's key, box [xmin, ymin, xmax, ymax] (the cell's square), parcel count and the box around its
-  parcels' own boxes (a search reads only cells whose parcel box meets the asked box);
+- idx/<gx>_<gy>.json: for each GRID_M square, [key, parcels, xmin, ymin, xmax, ymax] of every cell whose parcels' box
+  (the box around its parcels' own boxes, whole metres outward) meets the square: a search reads the squares its bbox
+  touches, then only the cells whose parcel box meets the bbox (one index of every cell took 14 ms to parse, over the
+  free plan's 10 ms: free-service review 5 Dec, finding 1);
 - ids/<n>.json: unit_id -> cell key, in ID_FILES files by unit_id % ID_FILES;
-- names/<n>.json: appellation -> list of cell keys, by a stable hash of the appellation;
+- names/<n>.json: appellation -> {"n": parcels with it, "first": [[unit_id, cell key, parcels in that cell], ...] for
+  the lowest PARCEL_ROWS ids}, by a stable hash of the appellation (the parcel tool's 20 rows and exact total);
 - meta.json: run, the area summary's wording (area_text.py), columns served (public audience only: withheld columns never leave the laptop), counts.
-Checks: under 19,500 files, none over 24 MiB (the free plan's limits), every parcel in exactly one cell.
+Checks: under 19,500 files, none over 24 MiB (the free plan's limits), no cell over MAX_CELL_BYTES (CPU), every parcel
+in exactly one cell, the bbox columns served (a search needs them).
 """
-import json, os, sys, zlib
+import json, math, os, sys, zlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import duckdb
-from landquery import LandQuery
+from landquery import LandQuery, NOT_FILTERABLE, PARCEL_ONLY
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 CELL_MAX = 700
 ID_FILES = 1000
 NAME_FILES = 1000
 ROOT_SIDE = 4_096_000   # the root square: this side, from the data's south-west corner rounded down to 1 km
+GRID_M = 20_000         # the idx/ squares: a bbox (at most 20 km) touches at most 4
+MAX_READ = 1500         # parcels a request may read: the Worker's CPU (about 4 ms a MB of cells on the laptop)
+MAX_CELL_BYTES = 1 << 20
+PARCEL_ROWS = 20        # the parcel tool's rows (landquery.py's parcel: limit=20)
 
 
 def name_file(appellation):
@@ -32,6 +40,8 @@ def main(results, out):
     lq = LandQuery(results, audience="public")
     cols = [c for c in dict.fromkeys(["unit_id", "appellation", "block_id", "geometry_source"] + lq.columns)
             if c in lq.all_columns]
+    need = {"bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax"} - set(cols)
+    if need: raise SystemExit(f"the bbox columns must be served (a search finds nothing without them): {sorted(need)}")
     db = duckdb.connect(config=dict(memory_limit="2GB", threads=2))
     path = os.path.join(results, "units.parquet").replace("'", "''")
     sel = ", ".join(f'"{c}"' for c in cols)
@@ -63,18 +73,17 @@ def main(results, out):
     db.unregister("cellmap"); db.execute("DROP TABLE u")
 
     for d in ("cells", "ids", "names"): os.makedirs(os.path.join(out, d), exist_ok=True)
-    boxes = {k: b for k, b, _ in cells}
     index, ids, names, seen = [], [{} for _ in range(ID_FILES)], [{} for _ in range(NAME_FILES)], 0
 
     def flush(key, rows, pb):
         nonlocal seen
         with open(os.path.join(out, "cells", key + ".json"), "w") as f:
             json.dump({"cols": cols, "rows": rows}, f, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        index.append({"key": key, "box": list(boxes[key]), "n": len(rows), "pbox": pb})
+        index.append([key, len(rows), math.floor(pb[0]), math.floor(pb[1]), math.ceil(pb[2]), math.ceil(pb[3])])
         for r in rows:
             u_, app = int(r[0]), r[1]
             ids[u_ % ID_FILES][u_] = key
-            if app: names[name_file(app)].setdefault(app, []).append(key)
+            if app: names[name_file(app)].setdefault(app, []).append((u_, key, len(rows)))
         seen += len(rows)
 
     cur = db.execute(f"SELECT {sel}, x0, y0, x1, y1, cell FROM uc ORDER BY cell, unit_id")
@@ -93,10 +102,18 @@ def main(results, out):
     for i, m in enumerate(ids):
         json.dump(m, open(os.path.join(out, "ids", f"{i}.json"), "w"), separators=(",", ":"))
     for i, m in enumerate(names):
-        json.dump({a: sorted(set(k)) for a, k in m.items()}, open(os.path.join(out, "names", f"{i}.json"), "w"),
-                  separators=(",", ":"), ensure_ascii=False)
-    json.dump(index, open(os.path.join(out, "cells.json"), "w"), separators=(",", ":"))
+        json.dump({a: {"n": len(v), "first": [list(x) for x in sorted(v)[:PARCEL_ROWS]]} for a, v in m.items()},
+                  open(os.path.join(out, "names", f"{i}.json"), "w"), separators=(",", ":"), ensure_ascii=False)
+    grid = {}
+    for c in index:
+        for gx in range(c[2] // GRID_M, c[4] // GRID_M + 1):
+            for gy in range(c[3] // GRID_M, c[5] // GRID_M + 1):
+                grid.setdefault((gx, gy), []).append(c)
+    os.makedirs(os.path.join(out, "idx"), exist_ok=True)
+    for (gx, gy), cs in grid.items():
+        json.dump(cs, open(os.path.join(out, "idx", f"{gx}_{gy}.json"), "w"), separators=(",", ":"))
     db.execute("ALTER TABLE uc RENAME TO u")
+    text_columns = [r[0] for r in db.execute("DESCRIBE u").fetchall() if r[1] == "VARCHAR" and r[0] in cols]
 
     # what the Worker answers without reading cells: about, column descriptions, sources; provenance split by tile
     about = lq.about()
@@ -119,14 +136,19 @@ def main(results, out):
     import area_text   # the parcel answer's area summary (T-132): its wording, so the Worker has no copy of its own
     json.dump({"run": lq.run, "all_columns": lq.all_columns, "columns": lq.columns, "withheld": lq.withheld, "why": {c: lq._why(c) for c in lq.withheld},
                "about": about, "column_meta": col_meta, "sources": srcs, "instructions": instructions(lq), "area": area_text.meta(),
-               "parcels": n_all, "cells": len(index), "cell_max": CELL_MAX, "id_files": ID_FILES, "name_files": NAME_FILES},
+               "parcels": n_all, "cells": len(index), "cell_max": CELL_MAX, "id_files": ID_FILES, "name_files": NAME_FILES,
+               "grid_m": GRID_M, "max_read": MAX_READ, "not_filterable": sorted(NOT_FILTERABLE), "parcel_only": sorted(PARCEL_ONLY),
+               "text_columns": text_columns},
               open(os.path.join(out, "meta.json"), "w"), indent=1, default=str, ensure_ascii=False)
 
     files = [os.path.join(dp, f) for dp, _, fs in os.walk(out) for f in fs]
     big = [f for f in files if os.path.getsize(f) > 24 * 2**20]
     if len(files) >= 19_500 or big: raise SystemExit(f"over the free plan's limits: {len(files)} files, too big: {big[:3]}")
-    print(f"{n_all} parcels in {len(index)} cells; {len(files)} files; largest cell "
-          f"{max(os.path.getsize(os.path.join(out, 'cells', c['key'] + '.json')) for c in index) / 2**20:.2f} MiB")
+    sizes = {c[0]: os.path.getsize(os.path.join(out, "cells", c[0] + ".json")) for c in index}
+    fat = [k for k, b in sizes.items() if b > MAX_CELL_BYTES]
+    if fat: raise SystemExit(f"cells over {MAX_CELL_BYTES} bytes (too slow to read on the free plan): {fat[:5]}")
+    print(f"{n_all} parcels in {len(index)} cells; {len(files)} files ({len(grid)} index squares); largest cell "
+          f"{max(sizes.values()) / 2**20:.2f} MiB")
 
 
 if __name__ == "__main__":

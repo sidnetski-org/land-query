@@ -43,3 +43,8 @@ Both need a card: owner's call (hosting policy: no post-billed services).
   8-cell limit.
 - deploy.sh refuses unless LQ_FREE_DEPLOY=yes (set by hand after the review).
 Left: the fresh-eyes review; then deploy, measure CPU, add to the weekly publish (site/publish_full.sh).
+
+## Reviewed and changed 5 Dec ([review](../reviews/2026-12-05-free-service-review.md))
+- A request reads cells holding at most 1,500 parcels (`max_read`), found through 20 km index squares (idx/), not one index of every cell (14 ms to parse). 14,929 files.
+- A search never returns the decile, and neither the decile nor the meshblock code can be a condition; `parcel` shows the decile.
+- Left: CPU measured on Cloudflare; the rate-limited custom route before it is announced.
