@@ -14,7 +14,8 @@ RESULTS_DIR is prepare_national.py's output (units.parquet, provenance.json, RUN
 - ids/<n>.json: unit_id -> cell key, in ID_FILES files by unit_id % ID_FILES;
 - names/<n>.json: appellation -> {"n": parcels with it, "first": [[unit_id, cell key, parcels in that cell], ...] for
   the lowest PARCEL_ROWS ids}, by a stable hash of the appellation (the parcel tool's 20 rows and exact total);
-- meta.json: run, the area summary's wording (area_text.py), columns served (public audience only: withheld columns never leave the laptop), counts.
+- area_stats/<n>.json (T-139, when prepared with them): each SA2's jobs and new dwellings, by SA2 code % AREA_STATS_FILES;
+- meta.json: run, the area summary's wording (area_text.py) and the area stats' credits, columns served (public audience only: withheld columns never leave the laptop), counts.
 Checks: under 19,500 files, none over 24 MiB (the free plan's limits), no cell over MAX_CELL_BYTES (CPU), every parcel
 in exactly one cell, the bbox columns served (a search needs them), and few small boxes over the read budget
 (density_check: DENSITY_N fixed boxes a size, from the cells' parcel counts and boxes, which no column's bytes change).
@@ -33,6 +34,7 @@ GRID_M = 40_000         # the idx/ squares: a bbox (at most 20 km) touches at mo
 MAX_READ = 1400         # parcels a request may read: 3-10 ms CPU measured on Cloudflare (10 ms allowed) before answers were serialised once; 1,200 refused 44% of 400 m boxes (5 Dec)
 MAX_CELL_BYTES = 1 << 20
 PARCEL_ROWS = 20        # the parcel tool's rows (landquery.py's parcel: limit=20)
+AREA_STATS_FILES = 32   # area_stats/<SA2 code % 32>.json (T-139): about 90 KB each
 # The read budget's design (sim/chunk_sim.py): small boxes nearly always answered. Checked here on DENSITY_N boxes centred
 # on parcels picked with a fixed seed, from the idx entries alone (as the Worker's refusal: the parcels of the cells a box
 # meets). test_free.py's 21 random 100 m boxes, with this 2% limit, failed on any single refusal: about one run in five
@@ -201,8 +203,18 @@ def main(results, out):
         json.dump(pb, open(os.path.join(out, "prov", f"{b}.json"), "w"), separators=(",", ":"), default=str)
     from server_text import instructions
     import area_text   # the parcel answer's area summary (T-132): its wording, so the Worker has no copy of its own
+    # T-139: each SA2's jobs and new dwellings (prepare_national.py's area_stats.json), cut into AREA_STATS_FILES files
+    # by SA2 code, so a parcel answer parses one small file (the whole table is ~3 MB: too slow on the free plan)
+    area_stats = None
+    if lq.area_stats:
+        os.makedirs(os.path.join(out, "area_stats"), exist_ok=True)
+        parts = [{} for _ in range(AREA_STATS_FILES)]
+        for code, rec in lq.area_stats["sa2"].items(): parts[int(code) % AREA_STATS_FILES][code] = rec
+        for k, part in enumerate(parts):
+            json.dump(part, open(os.path.join(out, "area_stats", f"{k}.json"), "w", encoding="utf-8"), separators=(",", ":"), ensure_ascii=False)
+        area_stats = dict(credits=lq.area_stats["credits"], files=AREA_STATS_FILES)
     json.dump({"run": lq.run, "all_columns": lq.all_columns, "columns": lq.columns, "withheld": lq.withheld, "why": {c: lq._why(c) for c in lq.withheld},
-               "about": about, "column_meta": col_meta, "sources": srcs, "instructions": instructions(lq), "area": area_text.meta(),
+               "about": about, "column_meta": col_meta, "sources": srcs, "instructions": instructions(lq), "area": area_text.meta(), "area_stats": area_stats,
                "parcels": n_all, "cells": len(index), "cell_n": CELL_N, "id_files": ID_FILES, "name_files": NAME_FILES,
                "grid_m": GRID_M, "max_read": MAX_READ, "not_filterable": sorted(NOT_FILTERABLE), "parcel_only": sorted(PARCEL_ONLY), "note_only": NOTE_ONLY,
                "text_columns": text_columns, "column_kinds": column_kinds},

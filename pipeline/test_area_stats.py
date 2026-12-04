@@ -15,8 +15,8 @@ def mbs():
     for i, (sa2, name, sa3, sa3n) in enumerate(LADDER):
         for k in range(2):   # two meshblocks per SA2
             rows.append(dict(mb2023=f"{i}{k}", sa2_2023=sa2, sa2_name=name, sa3_2023=sa3, sa3_name=sa3n,
-                             ta2023="1" if sa3 == "5001" else "2", ta_name="X District" if sa3 == "5001" else "Y District",
-                             regc2023="1", region_name="Z Region"))
+                             ta2023="001" if sa3 == "5001" else "002", ta_name="X District" if sa3 == "5001" else "Y District",
+                             regc2023="01", region_name="Z Region"))
     return pd.DataFrame(rows)
 
 
@@ -100,6 +100,7 @@ def test_sa3_is_a_sum_of_rounded_sa2_figures_said_so_and_none_when_a_member_tota
     assert one["top1_industry"] == "Retail trade" and one["top1_employees"] == 80 and one["top1_share_pct"] == 50.0
     assert "Health care" not in str(one["top2_industry"])   # suppressed in one of its SA2s: not ranked
     assert "Summed by land-query from 2 SA2 figures, each rounded by Stats NZ." in S.jobs_text(one)
+    assert "from 1 SA2 figure, each" in S.jobs_text(dict(one, jobs_sa2s=1.0))
     two = row(df, "sa3", "5002")   # Gamma's total is suppressed: no sum, never a sum that silently skips it
     assert np.isnan(two["employees"]) and two["jobs_sa2s_suppressed"] == 1 and S.jobs_text(two) is None
 
@@ -152,6 +153,7 @@ def test_a_code_not_in_the_ladder_stops_the_build_loudly():
     """The vintage check: our call is to stop, never to count or drop a code on other boundaries."""
     with tempfile.TemporaryDirectory() as d:
         for brows, drows, what in ((business_rows() + [dict(anzsic06="Total", Area="A363701", year=2026, geo_count=0, ec_count=0)], None, "business table"),
+                                   (business_rows() + [dict(anzsic06="G", Area="A363701", year=2012, geo_count=3, ec_count=6)], None, "business table"),
                                    (None, dwelling_rows(codes=("100100", "363701")), "dwellings table")):
             try: stats(d, brows, drows); assert False, "an SA2 code not in the ladder must stop the build"
             except RuntimeError as e: assert what in str(e) and "363701" in str(e) and "SA2 2023" in str(e)

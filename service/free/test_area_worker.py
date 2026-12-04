@@ -85,6 +85,49 @@ def test_the_worker_parcel_answer_carries_the_same_area_summary_as_landquery():
     finally: shutil.rmtree(d, ignore_errors=True)
 
 
+def sa2_stats():
+    """prepare_national.py's area_stats.json for pipeline/test_area_stats.py's stand-ins (100100 has jobs and new
+    dwellings; 100300's business-unit total is suppressed, so new dwellings only; no 100200 here, to test a missing SA2)."""
+    import pandas as pd
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "pipeline"))
+    import test_area_stats as TS, area_stats as AS
+    d = tempfile.mkdtemp()
+    try:
+        mb = os.path.join(d, "mb"); os.makedirs(mb); TS.mbs().to_parquet(os.path.join(mb, "meshblocks.parquet"))
+        df, meta = AS.build(mb, TS.write(d, "geographic-units-t.csv", TS.business_rows()),
+                            TS.write(d, "New dwellings consented by 2023 statistical area 2 (Monthly).csv", TS.dwelling_rows()), os.path.join(d, "out"))
+    finally: shutil.rmtree(d, ignore_errors=True)
+    t = AS.sa2_table(df, meta); del t["sa2"]["100200"]
+    return t
+
+
+def test_the_worker_gives_the_same_sa2_jobs_and_new_dwellings_as_landquery():
+    """T-139: with build_cells.py's area_stats/<code % files>.json and meta.json's area_stats (credits), the Worker's
+    `area` equals area_text.area_summary(values, stats): jobs, new dwellings, sources, each credit once; an SA2 not in
+    the files has none; asked without sa2_2023, none."""
+    if not node(): return
+    stats = sa2_stats(); d = assets()
+    meta = json.load(open(os.path.join(d, "meta.json")))
+    meta["area_stats"] = dict(credits=stats["credits"], files=build_cells.AREA_STATS_FILES)
+    json.dump(meta, open(os.path.join(d, "meta.json"), "w"), ensure_ascii=False)
+    os.makedirs(os.path.join(d, "area_stats"))
+    parts = {}
+    for code, rec in stats["sa2"].items(): parts.setdefault(int(code) % build_cells.AREA_STATS_FILES, {})[code] = rec
+    for k, part in parts.items(): json.dump(part, open(os.path.join(d, "area_stats", f"{k}.json"), "w"), ensure_ascii=False)
+    try:
+        p7, p9, p10 = worker_parcels(d, [7, 9, 10])
+        for p in (p7, p9, p10):
+            row = p["rows"][0]
+            assert row["area"] == area_text.area_summary(row["values"], stats), (row["area"], area_text.area_summary(row["values"], stats))
+        a7, a9, a10 = (p["rows"][0]["area"] for p in (p7, p9, p10))
+        assert a7["jobs"]["employees"] == 120 and a7["new_dwellings"]["total"] == 36 and set(a7["stats_credits"]) == {"business", "dwellings"}
+        assert a9["jobs"] is None and a9["new_dwellings"] is None and a9["stats_credits"] == {}     # 100200: not in the files
+        assert a10["jobs"] is None and a10["new_dwellings"]["total"] == 12 and a10["sources"] == ["meshblocks", "dwellings"]
+        (q,) = worker_parcels(d, [7], ["sa2_name"])
+        assert q["rows"][0]["area"] == area_text.area_summary(q["rows"][0]["values"], stats) and q["rows"][0]["area"]["jobs"] is None
+    finally: shutil.rmtree(d, ignore_errors=True)
+
+
 def test_a_worker_on_files_built_before_the_area_summary_answers_without_it():
     """meta.json from an older build_cells.py has no `area`: no summary, and no error."""
     if not node(): return
@@ -97,7 +140,8 @@ def test_the_worker_has_no_wording_of_its_own():
     """The meanings and the credit come from meta.json (area_text.meta(), written by build_cells.py), so the Worker
     cannot drift from landquery.py."""
     src = open(os.path.join(HERE, "worker", "src", "index.js"), encoding="utf-8").read()
-    for words in ("deprived areas", "University of Otago", "a tenth of people", "This work is based on", "Relative, not absolute"):
+    for words in ("deprived areas", "University of Otago", "a tenth of people", "This work is based on", "Relative, not absolute",
+                  "Source: Stats NZ", "business units (February", "consented November"):   # T-139: area_stats files only
         assert words not in src, words                                     # findings 8 and 9's wording: meta.json only
     assert '"area": area_text.meta()' in open(os.path.join(HERE, "build_cells.py")).read()
 

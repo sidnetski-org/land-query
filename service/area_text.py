@@ -46,16 +46,30 @@ def nzdep_meaning(d):
             f"Zealand; about a tenth of people live in areas of each decile. {NZDEP_CAVEAT}")
 
 
-def area_summary(values):
+STATS_SOURCES = ("business", "dwellings")   # T-139: Stats NZ business demography; new dwellings consented
+
+
+def area_summary(values, stats=None):
     """The parcel's area in plain words from its row values (None if it has no area columns): SA2 (roughly a
-    suburb), town (Stats NZ's urban/rural area), district, the NZDep2023 decile with its meaning, and the credit."""
+    suburb), town (Stats NZ's urban/rural area), district, the NZDep2023 decile with its meaning, and the credit.
+    stats (T-139; prepare_national.py's area_stats.json: {credits, sa2: {SA2 code: {name, jobs, new_dwellings}}}):
+    adds the SA2's `jobs` and `new_dwellings` (None where Stats NZ gives no figure, or without the sa2_2023 column), as
+    pipeline/area_stats.py worked them out, and each shown source's credit once, in `stats_credits`."""
     d = nzdep_decile(values.get("nzdep_decile"))
     if values.get("sa2_name") is None and values.get("urban_rural_name") is None and d is None: return None
-    return dict(sa2=values.get("sa2_name"), town=values.get("urban_rural_name"),
-                district=values.get("territorial_authority"),
-                nzdep_decile=d, nzdep_meaning=nzdep_meaning(d),
-                sources=["meshblocks"] + (["nzdep"] if d is not None else []),
-                licence="CC BY 4.0", credit=NZDEP_CREDIT)
+    out = dict(sa2=values.get("sa2_name"), town=values.get("urban_rural_name"),
+               district=values.get("territorial_authority"),
+               nzdep_decile=d, nzdep_meaning=nzdep_meaning(d),
+               sources=["meshblocks"] + (["nzdep"] if d is not None else []),
+               licence="CC BY 4.0", credit=NZDEP_CREDIT)
+    if stats:
+        code = values.get("sa2_2023")
+        rec = (stats.get("sa2") or {}).get(str(code)) if code is not None else None
+        out["jobs"] = (rec or {}).get("jobs"); out["new_dwellings"] = (rec or {}).get("new_dwellings")
+        shown = [k for k, f in zip(STATS_SOURCES, ("jobs", "new_dwellings")) if out[f]]
+        out["sources"] = out["sources"] + shown
+        out["stats_credits"] = {k: stats["credits"][k] for k in shown}
+    return out
 
 
 def meta():

@@ -20,9 +20,10 @@ What is worked out (one row per area at each level: sa2, sa3, district, region, 
   industries (ANZSIC06 divisions, in plain words) with the most employees and each one's share of all employees.
   SA2: Stats NZ's own figure. District, region and New Zealand: Stats NZ's own figure for that area (T and R rows,
   RTotal), never a sum of rounded SA2 figures. SA3 (no Stats NZ figure): the sum of its SA2s' rounded figures, said so
-  in jobs_basis and the text; no sum when any of its SA2s' totals is suppressed. An SA2 the table does not list (49 of
-  2,395 in February 2026: inlets, inland water, oceanic areas and outlying islands) has no figure, and adds nothing to
-  its SA3's sum (jobs_sa2s_missing counts them).
+  in jobs_basis and the text; no sum when any of its SA2s' totals is suppressed. An SA2 without a row for the year
+  (February 2026: 99 of 2,395, 49 never listed and 50 listed in earlier years only; inlets, inland water, oceanic areas,
+  islands, forest parks) has no figure, never an assumed 0, and adds nothing to its SA3's sum (jobs_sa2s_missing counts
+  them).
 - dwellings: units consented in the last 12 months of the file and the 12 months before, by kind; summed exactly over
   SA2s for the higher levels. Per 1,000 dwellings is not given: the ladder has no dwelling count (it counts parcels,
   building outlines and addresses), and it says so (DWELLINGS_PER_1000_NOTE).
@@ -164,21 +165,21 @@ def read_dwellings(path):
     missing = [c for c in need if c not in cols]
     if missing: raise RuntimeError(f"{path}: not the new dwellings consented table, no {missing}")
     out = pd.DataFrame(dict(month=pd.to_datetime(df[cols["month"]].str.strip(), format="%Y-%m-%d"),
-                            sa2=df[cols["sa2_code"]].str.strip().str.lstrip("0")))
+                            sa2=df[cols["sa2_code"]].str.strip()))
     for k, c in DW_COLS.items(): out[k] = _count(df[cols[c]])
     if out.duplicated(["month", "sa2"]).any(): raise RuntimeError(f"{path}: an SA2 and month appears twice")
     return out
 
 
 def ladder(mb):
-    """The ladder's SA2s from its meshblocks -> DataFrame indexed by SA2 code: sa2_name, sa3, sa3_name, district (3
-    digits), ta_name, region (2 digits), region_name. An SA2 in meshblocks of more than one SA3, district or region (none
+    """The ladder's SA2s from its meshblocks -> DataFrame indexed by SA2 code: sa2_name, sa3, sa3_name, district,
+    ta_name, region, region_name. An SA2 in meshblocks of more than one SA3, district or region (none
     expected in 2023: they nest) takes the one with most meshblocks; sa2_split counts them."""
     m = mb[["sa2_2023", "sa2_name", "sa3_2023", "sa3_name", "ta2023", "ta_name", "regc2023", "region_name"]].dropna(subset=["sa2_2023"]).copy()
-    m["sa2"] = m.sa2_2023.astype(str).str.strip().str.lstrip("0")
-    m["district"] = m.ta2023.astype(str).str.strip().str.zfill(3)
-    m["region"] = m.regc2023.astype(str).str.strip().str.zfill(2)
-    m["sa3"] = m.sa3_2023.astype(str).str.strip().str.lstrip("0")
+    # codes as the ladder has them (so area_stats.parquet joins area_figures.parquet on level and code); the business
+    # table's T and R codes are padded to 3 and 2 digits when looked up (jobs)
+    for c, f in (("sa2", "sa2_2023"), ("sa3", "sa3_2023"), ("district", "ta2023"), ("region", "regc2023")):
+        m[c] = m[f].astype(str).str.strip()
     split = int((m.groupby("sa2")[["sa3", "district", "region"]].nunique() > 1).any(axis=1).sum())
     keys = ["sa2", "sa2_name", "sa3", "sa3_name", "district", "ta_name", "region", "region_name"]
     t = m.groupby(keys, dropna=False).size().reset_index(name="_n").sort_values(["sa2", "_n"], ascending=[True, False])
@@ -228,8 +229,7 @@ def jobs(b, lad):
     latest = int(b.year.max()); prev = latest - YEARS_BACK
     if prev not in set(b.year): raise RuntimeError(f"business table: no {prev} figures for the {YEARS_BACK}-year change")
     now, then = _jobs_frame(b, latest), _jobs_frame(b, prev)
-    sa2_codes = [a[1:] for a in now.index.union(then.index) if a.startswith("A")]
-    check_vintage(sa2_codes, lad, "business table")
+    check_vintage([a[1:] for a in b.area.unique() if a.startswith("A")], lad, "business table")   # every year's codes
     rows = []
 
     def add(level, code, n, t, basis, nsa2=None, missing=None, suppressed=None):
@@ -262,9 +262,9 @@ def jobs(b, lad):
         add("sa3", s3, sums["now"], sums["then"], "sum of SA2s" if sums["now"] is not None else None,
             nsa2=len(members) - missing, missing=missing, suppressed=nsup)
     # district, region, NZ: Stats NZ's own figures
-    for level, col, pre in (("district", "district", "T"), ("region", "region", "R")):
+    for level, col, pre, width in (("district", "district", "T", 3), ("region", "region", "R", 2)):
         for code in sorted(set(lad[col])):
-            k = pre + code
+            k = pre + code.zfill(width)
             add(level, code, get(now, k), get(then, k), "Stats NZ" if k in now.index else None)
     add("nz", "NZ", get(now, "RTotal"), get(then, "RTotal"), "Stats NZ" if "RTotal" in now.index else None)
     out = pd.DataFrame(rows)
@@ -380,7 +380,8 @@ def jobs_text(r):
         s += " Most employees in: " + ", ".join(f"{n.lower() if k else n} ({p:.0f}%)" if pd.notna(p) else n
                                                  for k, (n, p) in enumerate(tops)) + "."
     if r.get("jobs_basis") == "sum of SA2s":
-        s += f" Summed by land-query from {int(r['jobs_sa2s'])} SA2 figures, each rounded by Stats NZ"
+        n = int(r["jobs_sa2s"])
+        s += f" Summed by land-query from {n} SA2 figure{'s' if n != 1 else ''}, each rounded by Stats NZ"
         m = r.get("jobs_sa2s_missing")
         s += (f"; {int(m)} SA2{'s' if m > 1 else ''} Stats NZ does not list left out." if pd.notna(m) and m > 0 else ".")
     return s
