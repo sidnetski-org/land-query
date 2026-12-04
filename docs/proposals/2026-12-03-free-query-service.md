@@ -47,4 +47,5 @@ Left: the fresh-eyes review; then deploy, measure CPU, add to the weekly publish
 ## Reviewed and changed 5 Dec ([review](../reviews/2026-12-05-free-service-review.md))
 - Cells of 170 parcels along a Hilbert curve (about 14,500), found through 40 km index squares (1,730 files); a request reads cells holding at most 1,400 parcels (`max_read`; 1,500 measured 8 ms CPU on Cloudflare), found through 40 km index squares (idx/), not one index of every cell (14 ms to parse). 14,929 files.
 - A search never returns the decile, and neither the decile nor the meshblock code can be a condition; `parcel` shows the decile.
+- 5 Dec, later: the files are packed (3 cells, 4 x 4 idx squares, 32 prov packs a file) to stay far under the plan's 20,000 a deploy: about 5,850 files on 5 Dec's data, at most 8,000 (`MAX_FILES`); same answers, more bytes fetched a request ([report](../../service/free/REPORT.md)).
 - Left: CPU measured on Cloudflare; the rate-limited custom route before it is announced.

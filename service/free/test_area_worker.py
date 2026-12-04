@@ -18,15 +18,15 @@ ROWS = [[7, "Lot 1 DP 1", "0_0", None, "Testdale District", "0000001", "100100",
 
 def assets(with_area=True):
     d = tempfile.mkdtemp()
-    for sub in ("cells", "ids", "prov"): os.makedirs(os.path.join(d, sub))
-    build_cells.write_cell(os.path.join(d, "cells", "r.txt"), COLS, ROWS)
-    json.dump({str(r[0]): "r" for r in ROWS}, open(os.path.join(d, "ids", "0.json"), "w"))
-    json.dump({"meshblocks": {"sha256": "mbsha"}, "nzdep": {"file": "nzdep.txt"}}, open(os.path.join(d, "prov", "0_0.json"), "w"))
+    os.makedirs(os.path.join(d, "ids"))
+    build_cells.write_pack(os.path.join(d, build_cells.cell_pack("h00000")), [("h00000", build_cells.cell_text(COLS, ROWS).encode())])
+    json.dump({str(r[0]): "h00000" for r in ROWS}, open(os.path.join(d, "ids", "0.json"), "w"))
+    build_cells.write_pack(os.path.join(d, build_cells.prov_pack("0_0")), [("0_0", json.dumps({"meshblocks": {"sha256": "mbsha"}, "nzdep": {"file": "nzdep.txt"}}).encode())])
     cm = {c: {"kind": "published", "meaning": c, "sources": ["parcels"] + (["meshblocks"] if c in area_text.AREA_COLS else []) + (["nzdep"] if c == "nzdep_decile" else []),
               "fit": "fit", "licence_cleared": True} for c in COLS}
     meta = {"run": "test", "all_columns": COLS, "columns": COLS, "withheld": [], "why": {}, "about": {"run": "test"},
             "column_meta": cm, "sources": {k: {"dataset": k, "licence": "✅ CC BY 4.0", "has_prov": True} for k in ("parcels", "meshblocks", "nzdep")},
-            "id_files": 1, "name_files": 1, "grid_m": 20000, "max_read": 1500,
+            "id_files": 1, "name_files": 1, "grid_m": 20000, "cell_pack": build_cells.CELL_PACK, "idx_block": build_cells.IDX_BLOCK, "prov_files": build_cells.PROV_FILES, "max_read": 1500,
             "not_filterable": sorted(landquery.NOT_FILTERABLE), "parcel_only": sorted(landquery.PARCEL_ONLY), "note_only": landquery.NOTE_ONLY, "text_columns": [], "column_kinds": {}}
     if with_area: meta["area"] = area_text.meta()
     json.dump(meta, open(os.path.join(d, "meta.json"), "w"), ensure_ascii=False)

@@ -64,8 +64,13 @@ def files(d, sub):
     return {f: open(os.path.join(d, sub, f), "rb").read() for f in sorted(os.listdir(os.path.join(d, sub)))}
 
 
+def squares(d):
+    """{square: bytes} of every idx square (members of the idx packs)."""
+    return {k: v for f in sorted(os.listdir(os.path.join(d, "idx"))) for k, v in build_cells.read_pack(os.path.join(d, "idx", f)).items()}
+
+
 def index_of(d):
-    return list({c[0]: c for f in files(d, "idx").values() for c in json.loads(f)}.values())
+    return list({c[0]: c for f in squares(d).values() for c in json.loads(f)}.values())
 
 
 def test_the_density_the_worker_refuses_by_does_not_change_with_the_notes():
@@ -76,11 +81,11 @@ def test_the_density_the_worker_refuses_by_does_not_change_with_the_notes():
     except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
     a, la = built(plain); b, lb = built(noted)
     try:
-        assert files(a, "idx") == files(b, "idx") and files(a, "ids") == files(b, "ids")
+        assert files(a, "idx") == files(b, "idx") and squares(a) == squares(b) and files(a, "ids") == files(b, "ids")
         da, db = [l for l in la.splitlines() if l.startswith("boxes over")], [l for l in lb.splitlines() if l.startswith("boxes over")]
         assert da and da == db, (la, lb)
         sa = sum(os.path.getsize(os.path.join(a, "cells", f)) for f in os.listdir(os.path.join(a, "cells")))
-        sb = sum(os.path.getsize(os.path.join(b, "cells", f)) for f in os.listdir(os.path.join(b, "cells")))
+        sb = sum(os.path.getsize(os.path.join(b, "cells", f)) for f in os.listdir(os.path.join(b, "cells")))   # packs of cells
         assert sb > 1.5 * sa   # the notes are there: the rows grew, the refusals did not
     finally:
         for d in (a, b, plain, noted): shutil.rmtree(d, ignore_errors=True)
