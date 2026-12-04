@@ -1562,7 +1562,7 @@ def test_an_unknown_district_or_region_is_refused_with_the_closest_names():
     def msg(**kw):
         try: q.search(**kw); assert False, kw
         except QueryError as e: return str(e)
-    for name in ("Kapiti", "kāpiti coast district", "Kapiti Coast", "Kāpiti Coast"):   # exact only; the right one suggested
+    for name in ("Kapiti", "Kapiti Coast", "Kāpiti Coast"):   # a part of a name is refused, the right one suggested (macrons and case alone are not: review 5 Dec)
         m = msg(district=name); assert "unknown district" in m and 'close matches: "Kāpiti Coast District" (047)' in m, m
     m = msg(district="Zzzz"); assert "unknown district 'Zzzz'" in m and "names look like" in m and "(047)" in m, m
     m = msg(district="Wellington Region"); assert "is a region of the area ladder, not a district: give it as region" in m, m
