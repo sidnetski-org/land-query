@@ -57,7 +57,7 @@ def columns(contains: str | None = None) -> dict:
 @mcp.tool(description="Parcels by LINZ parcel id (`unit_id`: at most one) or by appellation (for example 'Lot 2 DP 58242'; matched "
                       "exactly, case and spaces included; one appellation can name many parcels, such as 'Crown Land', and the "
                       "first 20 are returned with the total), with every served column and its provenance. `columns` limits the columns returned."
-                      " Where the area columns are served, each parcel also has `area`: its SA2, town, district and NZDep2023 decile in plain words, with the source and licence.")
+                      " Where the area columns are served, each parcel also has `area`: its SA2, town, district and NZDep2023 decile in plain words, with the source and licence; and, where prepared with them, the SA2's jobs and top industries (Stats NZ business demography, February) and new dwellings consented (last 12 months and the 12 before), each with its period and its credit once.")
 def parcel(unit_id: int | None = None, appellation: str | None = None, columns: list[str] | None = None) -> dict:
     return _call(LQ.parcel, unit_id, appellation, columns)
 

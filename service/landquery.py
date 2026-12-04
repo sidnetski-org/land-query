@@ -86,6 +86,9 @@ class LandQuery:
             raise RuntimeError(f"these results come from another council ({', '.join(sorted(copies))}); COUNCIL is {cat.COUNCIL.NAME}")
         r = os.path.join(results_dir, "RUN.txt")
         self.run = open(r).read().strip() if os.path.exists(r) else None
+        # T-139: each SA2's jobs and new dwellings consented (prepare_national.py's area_stats.json), for parcels' `area`
+        st = os.path.join(results_dir, "area_stats.json")
+        self.area_stats = json.load(open(st, encoding="utf-8")) if self.national and os.path.exists(st) else None
 
     # ---- descriptions ----
     def about(self):
@@ -118,7 +121,9 @@ class LandQuery:
                       ("districts", "Stats NZ district boundaries"), ("zoning", "council district plan zones (open licence)"), ("hazards", "council flood and coastal hazard areas (open licence)"),
                       ("meshblocks", "Stats NZ 2023 meshblocks and areas (SA2, town)"), ("nzdep", "the NZDep2023 deprivation index (University of Otago)"),
                       ("tsunami", "council tsunami evacuation zones (open licence)"), ("liquefaction", "council liquefaction assessments (open licence)"),
-                      ("conservation", "DOC public conservation land (CC BY 4.0)")]
+                      ("conservation", "DOC public conservation land (CC BY 4.0)"),
+                      ("business", "Stats NZ business demography (jobs and industry by SA2)"),
+                      ("dwellings", "Stats NZ new dwellings consented by SA2")]
 
     def dataset_sources(self):
         """The sources these results were built from: for the national index, those its provenance records (a build
@@ -169,7 +174,7 @@ class LandQuery:
         out = self.search(where=where, columns=columns, limit=20, _parcel=True)
         # the parcel's area in plain words, with its credit (T-132): from the area columns returned, when there are any
         for r in out["rows"]:
-            a = area_summary(r["values"]) if self.national else None
+            a = area_summary(r["values"], self.area_stats) if self.national else None
             if a: r["area"] = a
         return out
 

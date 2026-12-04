@@ -92,10 +92,24 @@ class Service {
     return this._withArea(await this._search(keys, null, where, columns, PARCEL_ROWS, 0, true));
   }
 
-  _withArea(out) {
-    // the parcel's area in plain words, with its credit (T-132), as service/area_text.py's area_summary
-    for (const r of out.rows) { const a = areaSummary(r.values, this.meta.area); if (a) r.area = a; }
+  async _withArea(out) {
+    // the parcel's area in plain words, with its credit (T-132), as service/area_text.py's area_summary; with the area
+    // stats (T-139), its SA2's jobs and new dwellings from area_stats/<code % files>.json (build_cells.py)
+    const S = this.meta.area_stats;
+    for (const r of out.rows) {
+      const rec = S ? await this._sa2Stats(r.values.sa2_2023) : null;
+      const a = areaSummary(r.values, this.meta.area, S, rec); if (a) r.area = a;
+    }
     return out;
+  }
+
+  async _sa2Stats(code) {
+    if (code == null || !/^\d+$/.test(String(code))) return null;
+    const S = this.meta.area_stats, k = Number(code) % S.files;
+    if (!this._statsFiles) this._statsFiles = new Map();
+    if (!this._statsFiles.has(k)) this._statsFiles.set(k, asset(this.env, `area_stats/${k}.json`));
+    const part = await this._statsFiles.get(k);
+    return part && Object.prototype.hasOwnProperty.call(part, String(code)) ? part[String(code)] : null;
   }
 
   async search(bbox, where, columns, limit = 100, offset = 0) {
@@ -237,12 +251,20 @@ function kindOf(v) { return typeof v === "boolean" ? "boolean" : typeof v === "n
 function pyStr(s) { s = String(s); return s.includes("'") && !s.includes('"') ? `"${s}"` : `'${s.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`; }
 function pyList(a) { return `[${a.map(pyStr).join(", ")}]`; }
 
-function areaSummary(v, A) {
+// S: meta.area_stats (T-139), rec: the parcel's SA2 record from its file, as area_text.area_summary's stats
+function areaSummary(v, A, S, rec) {
   const d = nzdepDecile(v.nzdep_decile);
   if (!A || (v.sa2_name == null && v.urban_rural_name == null && d == null)) return null;
-  return { sa2: v.sa2_name ?? null, town: v.urban_rural_name ?? null, district: v.territorial_authority ?? null,
+  const out = { sa2: v.sa2_name ?? null, town: v.urban_rural_name ?? null, district: v.territorial_authority ?? null,
     nzdep_decile: d, nzdep_meaning: d == null ? null : (A.meanings[String(d)] ?? null),
     sources: d == null ? ["meshblocks"] : ["meshblocks", "nzdep"], licence: A.licence, credit: A.credit };
+  if (S) {
+    out.jobs = (rec && rec.jobs) || null; out.new_dwellings = (rec && rec.new_dwellings) || null;
+    const shown = [["business", out.jobs], ["dwellings", out.new_dwellings]].filter(([, f]) => f).map(([k]) => k);
+    out.sources = out.sources.concat(shown);
+    out.stats_credits = Object.fromEntries(shown.map(k => [k, S.credits[k]]));
+  }
+  return out;
 }
 
 // DuckDB compares a number column with a number, and text with text; a mismatch there is an error, here no match
@@ -263,7 +285,7 @@ const TOOLS = [
   { name: "about", description: "What the data is, which build it comes from, the audience mode and licence notes.", inputSchema: { type: "object", properties: {} } },
   { name: "columns", description: "Columns with their kind, meaning, sources, fit-for-parcel flag, licence status and whether they are served. Optional `contains` filters by name or meaning.",
     inputSchema: { type: "object", properties: { contains: { type: ["string", "null"] } } } },
-  { name: "parcel", description: "Parcels by LINZ parcel id (`unit_id`: at most one) or by appellation (for example 'Lot 2 DP 58242'; matched exactly, case and spaces included; one appellation can name many parcels, such as 'Crown Land', and the first 20 are returned with the total), with every served column and its provenance. `columns` limits the columns returned. Where the area columns are served, each parcel also has `area`: its SA2, town, district and NZDep2023 decile in plain words, with the source and licence.",
+  { name: "parcel", description: "Parcels by LINZ parcel id (`unit_id`: at most one) or by appellation (for example 'Lot 2 DP 58242'; matched exactly, case and spaces included; one appellation can name many parcels, such as 'Crown Land', and the first 20 are returned with the total), with every served column and its provenance. `columns` limits the columns returned. Where the area columns are served, each parcel also has `area`: its SA2, town, district and NZDep2023 decile in plain words, with the source and licence; and, where prepared with them, the SA2's jobs and top industries (Stats NZ business demography, February) and new dwellings consented (last 12 months and the 12 before), each with its period and its credit once.",
     inputSchema: { type: "object", properties: { unit_id: { type: ["integer", "null"] }, appellation: { type: ["string", "null"] }, columns: { type: ["array", "null"], items: { type: "string" } } } } },
   { name: "search", description: `Parcels in an area matching filters. \`bbox\` is [xmin, ymin, xmax, ymax] in NZTM2000 metres, required here (at most 20 km across, and holding at most about 1,400 parcels: a few hundred metres in city centres, a few km in towns). The NZDep2023 decile is shown by the parcel tool only, and neither it nor the meshblock code can be a condition. \`where\` is a list of {column, op, value}; ops: =, !=, <, <=, >, >=, in, is_null, not_null, contains. Up to 500 rows per call when \`columns\` names 20 or fewer columns, else 100 (the response's count says how many came); page with \`offset\`.`,
     inputSchema: { type: "object", required: ["bbox"], properties: { bbox: { type: "array", items: { type: "number" } }, where: { type: ["array", "null"], items: { type: "object" } },

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild and redeploy the free query service (service/free) when what it is built from has changed: the national
-# index's run, the area ladder's files, the tsunami and liquefaction parcel files (T-134), the conservation land file (T-139), or the service's own code. Run by site/publish_if_changed.sh after the map
+# index's run, the area ladder's files (with its area stats, T-139), the tsunami and liquefaction parcel files (T-134), the conservation land file (T-139), or the service's own code. Run by site/publish_if_changed.sh after the map
 # (so a failure here never holds the map back; it fails the unit, which health-check.py reports).
 # Gates: deploy.sh's local comparison with landquery.py, then its live check (a failed live check rolls back).
 set -euo pipefail
@@ -16,9 +16,9 @@ TS_DIR=$(dirname "$TSUNAMI"); LIQ_DIR=$(dirname "$LIQ"); CONS_DIR=$(dirname "$CO
 RES=${LQ_FREE_RESULTS:-$HOME/work/projects/land-query-free-results}   # prepare_national.py's output for the service
 STATE=$HOME/.local/state/claude/landquery-free-published
 cd "$LQ"
-code=$(git log -1 --format=%H -- service/free service/landquery.py service/area_text.py service/catalogue.py service/prepare_national.py SOURCES.md)
+code=$(git log -1 --format=%H -- service/free service/landquery.py service/area_text.py service/catalogue.py service/prepare_national.py pipeline/area_stats.py SOURCES.md)
 mtimes() { { stat -c %Y "$@" 2>/dev/null || true; } | tr '\n' ' '; }   # a missing file is an empty part
-fp="code $code; index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(mtimes "$AREAS_DIR/parcel_areas.parquet" "$AREAS_DIR/areas.json")"
+fp="code $code; index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(mtimes "$AREAS_DIR/parcel_areas.parquet" "$AREAS_DIR/areas.json" "$AREAS_DIR/area_stats.parquet" "$AREAS_DIR/area_stats.json")"
 fp="$fp; tsunami $(mtimes "$TSUNAMI" "$TS_DIR/build.json" "$TS_DIR/zones.json"); liquefaction $(mtimes "$LIQ" "$LIQ_DIR/build.json" "$LIQ_DIR/areas.json")"
 fp="$fp; conservation $(mtimes "$CONS" "$CONS_DIR/build.json" "$CONS_DIR/lands.json")"
 # (|| true: without area files, a failing stat made this assignment stop the script under set -e, with no message)

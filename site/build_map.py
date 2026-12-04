@@ -172,6 +172,11 @@ NOTES = {"zone_class": ["zone", "zone_plan"], "flood_area_pct": ["flood_area"], 
 # figure about an area's people, and drawn parcel by parcel it read as a statement about each parcel (review finding 7)
 AREAS = os.environ.get("LQ_AREAS")
 AREA_COLS = ["nzdep_decile", "sa2_name", "urban_rural_name"]
+# LQ_AREA_STATS (T-139): the folder holding pipeline/area_stats.py's area_stats.parquet and area_stats.json (the area
+# ladder's out folder). Each SA2's jobs and new dwellings lines go to one file, data/area_sa2.json, keyed by the SA2's
+# name as the panel has it (sa2_name), with each source's credit once; the panel fetches it on the first parcel opened
+# (meta.area_stats). Not drawn: the ladder draws no area measure since review finding 7, so no colour layer is added.
+AREA_STATS = os.environ.get("LQ_AREA_STATS")
 # LQ_WALK (T-135): pipeline/walking.py's parcel_walk.parquet, joined the same way; its values are ODbL (OpenStreetMap)
 WALK = os.environ.get("LQ_WALK")
 # LQ_TSUNAMI (T-134): pipeline/tsunami.py's parcel_tsunami.parquet, joined the same way
@@ -297,6 +302,27 @@ def cons_page_note(f):
     rec = json.load(open(b)).get("lands") if os.path.exists(b) else None
     if not rec: print(f"WARNING: {b} has no lands record: the page names DOC without its dates; rebuild with pipeline/conservation.py build"); return None
     return conservation.page_note(rec)
+
+
+def area_stats_file():
+    """Write data/area_sa2.json from LQ_AREA_STATS (T-139) and return its name for meta.json, or None without it. Stops
+    on files area_stats.json does not describe, or two SA2s of one name (the panel finds an SA2 by its name)."""
+    if not (NATIONAL and AREAS and AREA_STATS): return None
+    import area_stats
+    try: df, meta = area_stats.load(AREA_STATS)
+    except (OSError, RuntimeError) as e: sys.exit(f"LQ_AREA_STATS: {e}")
+    sa2 = df[df.level == "sa2"]
+    dup = sa2["name"][sa2["name"].duplicated()]
+    if len(dup): sys.exit(f"LQ_AREA_STATS: SA2 names appear twice ({dup.unique()[:5].tolist()}): the panel cannot tell them apart")
+    lines = {}
+    for r in sa2.to_dict("records"):
+        j, w = area_stats.jobs_text(r), area_stats.dwellings_text(r)
+        if j or w: lines[r["name"]] = [j, w]
+    c = meta["credits"]
+    dump_json(dict(sa2=lines, credits=[c["business"], c["dwellings"]]), os.path.join(OUT, "data", "area_sa2.json"),
+              separators=(",", ":"), ensure_ascii=False)
+    print(f"area stats: {len(lines)} SA2s with jobs or new dwellings lines (February {meta['business']['year']}; {meta['dwellings']['dw_period']})")
+    return "area_sa2.json"
 
 
 def group_notes():
@@ -826,7 +852,7 @@ def main():
         V[k] = a
     COAST, WATERS, LAND = outside_layers(bounds)
     meta = dict(origin=ORIGIN, levels=[], measures=["index"], colours=colour_files(V), councils=list(COUNCILS),
-                detail_fields=DETAIL, notes=NOTES, group_notes=group_notes(), stats=stats, national=bool(NATIONAL), full=FULL,
+                detail_fields=DETAIL, notes=NOTES, group_notes=group_notes(), area_stats=area_stats_file(), stats=stats, national=bool(NATIONAL), full=FULL,
                 bounds=bounds, parcels=len(P), land=COAST)
     if NATIONAL: meta["fit"] = [1060000, 4730000, 2100000, 6200000]   # the North, South and Stewart islands
     del V

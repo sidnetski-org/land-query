@@ -6,6 +6,7 @@
 # about 1.4 GB, and serving takes about 1.1 GB at most (DuckDB is capped at 1 GB).
 # To serve the area columns (T-132), mount pipeline/areas.py's output for that index and name it:
 #   -v /path/to/areas/out:/data/areas:ro -e LANDQ_AREAS_DIR=/data/areas
+# (with pipeline/area_stats.py's files in that folder, parcels' `area` also has the SA2's jobs and new dwellings, T-139)
 # and the tsunami and liquefaction columns (T-134), pipeline/tsunami.py's and pipeline/liquefaction.py's folders for it:
 #   -v /path/to/land-query-tsunami:/data/tsunami:ro -e LANDQ_TSUNAMI_DIR=/data/tsunami
 #   -v /path/to/land-query-liquefaction:/data/liquefaction:ro -e LANDQ_LIQUEFACTION_DIR=/data/liquefaction
@@ -19,6 +20,9 @@ COPY pipeline/councils /app/pipeline/councils
 COPY pipeline/provenance.py /app/pipeline/provenance.py
 # prepare_national.py checks the area files with pipeline/areas.py (check_files)
 COPY pipeline/areas.py /app/pipeline/areas.py
+# ... and the area stats (T-139: jobs, new dwellings consented by SA2) with pipeline/area_stats.py, when the areas
+# folder holds them (area_stats.parquet, area_stats.json)
+COPY pipeline/area_stats.py /app/pipeline/area_stats.py
 COPY service /app/service
 ENV LANDQ_TRANSPORT=http LANDQ_HOST=0.0.0.0 LANDQ_AUDIENCE=public LANDQ_RESULTS=/data/results PORT=8000 LANDQ_RATE=60
 EXPOSE 8000

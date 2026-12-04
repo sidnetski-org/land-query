@@ -8,7 +8,9 @@ INDEX_DIR holds index.parquet, provenance.json and run.json from a national buil
   marked "dataset": "national" so the service uses the national catalogue;
 - RUN.txt: which build this is.
 
-AREAS_DIR (optional, T-132): pipeline/areas.py's output for this index (parcel_areas.parquet, areas.json). Its
+AREAS_DIR (optional, T-132): pipeline/areas.py's output for this index (parcel_areas.parquet, areas.json), and
+pipeline/area_stats.py's (area_stats.parquet, area_stats.json; T-139) when there: OUT_DIR/area_stats.json then holds
+each SA2's jobs and new dwellings consented for the parcels' `area`, with `business` and `dwellings` provenance. Its
 columns AREA_COLS (area_text.py) are joined by parcel id (empty for a parcel it lacks), and its sources become the
 `meshblocks` and `nzdep` provenance entries, the same for every tile. Area files that name another build of the index
 (areas.json's index_built and index_commit, from 4 Dec) are refused; how many of the index's parcels they lack is
@@ -110,6 +112,40 @@ def area_sources(meta, blocks):
         out["nzdep"] = dict(url=None, licence=f"{nz.get('publisher')}, {nz.get('licence')}", citation=nz.get("citation"),
                             by_block={b: {f: nz.get(f) for f in ("file", "level", "areas") if nz.get(f) is not None} for b in blocks})
     return out
+
+
+def read_area_stats(areas_dir):
+    """T-139: (DataFrame, area_stats.json) from pipeline/area_stats.py's files in AREAS_DIR, or None when there are
+    none (a warning: parcels' `area` then has no jobs or new dwellings). Files area_stats.json does not describe stop."""
+    if not areas_dir or not os.path.isfile(os.path.join(areas_dir, "area_stats.json")):
+        if areas_dir: print(f"warning: no area_stats.json in {areas_dir}: parcels' area has no jobs or new dwellings "
+                            "(pipeline/area_stats.py build)", file=sys.stderr)
+        return None
+    import area_stats
+    try: return area_stats.load(areas_dir)
+    except (OSError, RuntimeError) as e: sys.exit(str(e))
+
+
+def write_area_stats(st, out, blocks):
+    """OUT/area_stats.json, the SA2 table the query services read (area_text.area_summary), and the `business` and
+    `dwellings` provenance entries (one file each, the same for every tile). None: an old OUT/area_stats.json goes."""
+    f = os.path.join(out, "area_stats.json")
+    if st is None:
+        if os.path.exists(f): os.remove(f)
+        return {}
+    import area_stats
+    df, meta = st
+    tmp = f + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh: json.dump(area_stats.sa2_table(df, meta), fh, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, f)
+    out_ = {}
+    for k, period in (("business", f"February {meta['business']['year']} (and {meta['business']['prev_year']})"),
+                      ("dwellings", f"{meta['dwellings']['dw_period']} (and {meta['dwellings']['dw_prev_period']})")):
+        m = meta[k]
+        rec = {x: m.get(x) for x in ("file", "sha256", "fetched") if m.get(x) is not None}
+        out_[k] = dict(url=m.get("source"), licence=m.get("licence"), dataset=m.get("title"), period=period,
+                       credit=meta["credits"][k], by_block={b: rec for b in blocks})
+    return out_
 
 
 def hazard_files(kind, folder, if_present=False):
@@ -216,6 +252,7 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000, hazards=None):
     keep = [c for c in src.schema_arrow.names if c not in ("titles", "title_types", "geometry_wkb")]   # never served (T-106)
     areas, areas_meta = read_areas(areas_dir) if areas_dir else (None, None)
     if areas_meta is not None: check_areas_build(areas_meta, prov)
+    stats = read_area_stats(areas_dir)   # T-139: checked before anything is written
     # the hazard join files (T-134): every check before anything is written
     haz = {}
     hazards = {k: v for k, v in (hazards or {}).items() if v}
@@ -285,6 +322,8 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000, hazards=None):
         sources["meshblocks"]["index"] = dict(built=areas_meta.get("index_built"), commit=areas_meta.get("index_commit"),
                                               parcels_lacking=lacking)
         if lacking: print(f"warning: {lacking:,} of the index's {n:,} parcels are not in the area files: their area columns are empty")
+    sources.update(write_area_stats(stats, out, sorted(known)))
+    if stats is not None: print(f"area stats: {len(stats[0][stats[0].level == 'sa2'])} SA2s (jobs February {stats[1]['business']['year']}, new dwellings {stats[1]['dwellings']['dw_period']})")
     for kind, hz in haz.items():
         sources[kind] = hazard_source(kind, hz["live"], hz["build"], hz["blocks"])
         print(f"{kind}: {len(hz['df']):,} parcels joined from {', '.join(sorted(hz['live']))}")

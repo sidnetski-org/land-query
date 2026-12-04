@@ -11,6 +11,10 @@ The first figure is the 2023 NZ Index of Deprivation (NZDep2023, University of O
 (decile 1 = least deprived, 10 = most) and per meshblock where the SA1 file is not used. Higher levels get the decile
 spread of their parcels, never an averaged decile (deciles are ranks, not amounts).
 
+Jobs and industry (Stats NZ business demography) and new dwellings consented per SA2, SA3, district, region and NZ are
+pipeline/area_stats.py's (T-139): area_stats.parquet beside area_figures.parquet in the same out folder, keyed the same
+way (level, code), from this ladder's meshblocks.parquet; it needs no index, so it is built once per Stats NZ release.
+
 Usage:
   areas.py meshblocks GEOJSON OUT_DIR           # once: the Datafinder download -> OUT_DIR/meshblocks.parquet + .json
   areas.py build INDEX MESHBLOCK_DIR NZDEP OUT_DIR

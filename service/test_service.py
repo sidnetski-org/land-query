@@ -412,6 +412,101 @@ def test_the_parcel_answer_gives_its_area_in_plain_words_with_source_and_licence
     assert q.search(bbox=[0, 0, 600, 600], where=[dict(column="sa2_name", op="=", value="Testvale North")])["total"] == 1   # the decile itself is never a condition (finding 6)
 
 
+def with_area_stats(a):
+    """pipeline/area_stats.py's files, for pipeline/test_area_stats.py's stand-in ladder and tables, in the areas folder
+    a (SA2 100100, parcel 7's, is "Alpha" there: 120 employees, 36 new dwellings)."""
+    sys.path.insert(0, os.path.join(cat.ROOT, "pipeline"))
+    import test_area_stats as TS, area_stats as AS
+    mb = tempfile.mkdtemp(); TS.mbs().to_parquet(os.path.join(mb, "meshblocks.parquet"))
+    AS.build(mb, TS.write(mb, "geographic-units-t.csv", TS.business_rows()),
+             TS.write(mb, "New dwellings consented by 2023 statistical area 2 (Monthly).csv", TS.dwelling_rows()), a)
+    return a
+
+
+def test_the_parcel_answer_gives_its_sa2_jobs_and_new_dwellings_with_each_credit_once():
+    """T-139: with pipeline/area_stats.py's files in the areas folder, prepare writes OUT/area_stats.json and the
+    `business` and `dwellings` provenance; a parcel's `area` has its SA2's jobs (Stats NZ's figure, period, the five
+    years before, top industries, rounded) and new dwellings (two 12-month periods by kind, per 1,000 dwellings not
+    given), each shown source's credit once (stats_credits), not per figure."""
+    try:
+        from prepare_national import prepare
+        d, out = national_index_dir(), tempfile.mkdtemp()
+        a = with_area_stats(area_dir(AREA_ROWS))
+        prepare(d, out, a)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import area_text
+    q = LandQuery(out, "public")
+    r = q.parcel(7); area = r["rows"][0]["area"]
+    j, w = area["jobs"], area["new_dwellings"]
+    assert (j["period"], j["employees"], j["business_units"], j["before"]) == ("February 2026", 120, 30, dict(period="February 2021", employees=100, business_units=30))
+    assert j["top_industries"][0] == dict(industry="Retail trade", employees=60, share_pct=50.0) and j["rounded"] is True
+    assert j["basis"] == "Stats NZ's figure for this area" and "120 employees in 30 business units (February 2026)" in j["text"]
+    assert (w["period"], w["total"], w["houses"], w["apartments"], w["per_1000_dwellings"]) == ("November 2025 to October 2026", 36, 24, 12, None)
+    assert w["before"]["period"] == "November 2024 to October 2025" and w["before"]["total"] == 24
+    assert area["sources"] == ["meshblocks", "nzdep", "business", "dwellings"]
+    assert set(area["stats_credits"]) == {"business", "dwellings"}
+    assert "Source: Stats NZ" in area["stats_credits"]["business"] and "At February 2026" in area["stats_credits"]["business"]
+    assert "Per 1,000 dwellings is not given" in area["stats_credits"]["dwellings"]
+    assert json.dumps(r).count("Source: Stats NZ, New Zealand business demography") == 1   # once per answer
+    prov = json.load(open(os.path.join(out, "provenance.json")))
+    assert prov["business"]["by_block"]["0_0"]["sha256"] and "CC BY 4.0" in prov["business"]["licence"] and prov["dwellings"]["period"].startswith("November 2025")
+    assert "Stats NZ business demography" in q.about()["dataset"] and "new dwellings consented" in q.about()["dataset"]
+    # parcel 99's SA2 (100200) has jobs but its parcel is not in the index; asked without sa2_2023: no figures, no credit
+    a2 = q.parcel(7, columns=["sa2_name"])["rows"][0]["area"]
+    assert a2["jobs"] is None and a2["new_dwellings"] is None and a2["stats_credits"] == {} and a2["sources"] == ["meshblocks"]
+    assert area == area_text.area_summary(r["rows"][0]["values"], q.area_stats)
+    # prepared again without them: the old OUT/area_stats.json goes, and parcels' area has no jobs keys
+    os.remove(os.path.join(a, "area_stats.json")); prepare(d, out, a)
+    assert not os.path.exists(os.path.join(out, "area_stats.json")) and "jobs" not in LandQuery(out, "public").parcel(7)["rows"][0]["area"]
+
+
+def test_the_free_build_cuts_the_sa2_table_into_small_files_with_the_credits_in_meta():
+    """T-139: build_cells.py writes area_stats/<SA2 code % files>.json (together exactly prepare's SA2 table) and
+    meta.json's area_stats (the credits once, the file count); none of it without the area stats."""
+    try:
+        from prepare_national import prepare
+        d, out = national_index_dir(), tempfile.mkdtemp()
+        prepare(d, out, with_area_stats(area_dir(AREA_ROWS)))
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import contextlib, io
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "free")); import build_cells
+    for with_stats in (True, False):
+        if not with_stats: os.remove(os.path.join(out, "area_stats.json"))
+        cells = tempfile.mkdtemp()
+        with contextlib.redirect_stdout(io.StringIO()): build_cells.main(out, cells)
+        meta = json.load(open(os.path.join(cells, "meta.json")))
+        if with_stats:
+            table = json.load(open(os.path.join(out, "area_stats.json")))
+            got = {}
+            for f in os.listdir(os.path.join(cells, "area_stats")):
+                part = json.load(open(os.path.join(cells, "area_stats", f)))
+                assert all(int(c) % build_cells.AREA_STATS_FILES == int(f[:-5]) for c in part)
+                got.update(part)
+            assert got == table["sa2"] and meta["area_stats"] == dict(credits=table["credits"], files=build_cells.AREA_STATS_FILES)
+        else:
+            assert meta["area_stats"] is None and not os.path.exists(os.path.join(cells, "area_stats"))
+
+
+def test_the_free_publish_notices_new_area_stats():
+    """T-139: a new Stats NZ release (area_stats.py build into the areas folder) or a change to its wording code
+    republishes the free service."""
+    sh = open(os.path.join(cat.ROOT, "service", "free", "publish_free_if_changed.sh")).read()
+    assert '"$AREAS_DIR/area_stats.parquet" "$AREAS_DIR/area_stats.json"' in sh and "pipeline/area_stats.py SOURCES.md)" in sh
+
+
+def test_area_stats_files_that_do_not_match_stop_the_preparation():
+    try:
+        from prepare_national import prepare
+        import pandas as pd
+        d, out = national_index_dir(), tempfile.mkdtemp()
+        a = with_area_stats(area_dir(AREA_ROWS))
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    pd.read_parquet(os.path.join(a, "area_stats.parquet")).head(2).to_parquet(os.path.join(a, "area_stats.parquet"))
+    try: prepare(d, out, a); assert False, "area stats files area_stats.json does not describe must stop"
+    except SystemExit as e: assert "not the file area_stats.json describes" in str(e)
+    assert not os.path.exists(os.path.join(out, "units.parquet"))   # stopped before writing anything
+
+
 def test_without_the_area_files_the_parcel_answer_has_no_area():
     try: out = national_fixture()
     except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return

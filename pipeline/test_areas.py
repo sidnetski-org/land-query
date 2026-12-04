@@ -124,6 +124,26 @@ def test_build_records_which_index_it_describes_and_writes_whole_files():
         assert sorted(os.listdir(out)) == ["area_figures.parquet", "areas.json", "parcel_areas.parquet"]   # no .tmp left
 
 
+def test_area_stats_rows_join_the_area_figures_on_level_and_code():
+    """T-139: pipeline/area_stats.py writes area_stats.parquet beside area_figures.parquet, keyed the same way, from the
+    same meshblocks: every SA2, SA3, district, region and NZ row of the one has its row in the other."""
+    import area_stats as S
+    import test_area_stats as TS
+    pa = A.parcel_areas(index(), mbs())
+    af = A.area_figures(index(), pa)
+    with tempfile.TemporaryDirectory() as d:
+        codes = {"9001": "100100", "9002": "100200"}   # the stand-in tables' SA2 codes
+        m = mbs().assign(sa2_2023=lambda x: x.sa2_2023.map(codes))
+        st, _, _ = S.area_stats(S.read_business(TS.write(d, "geographic-units-t.csv", [r for r in TS.business_rows() if r["Area"] not in ("A100300", "A100400")])),
+                                S.read_dwellings(TS.write(d, "New dwellings consented by 2023 statistical area 2 (Monthly).csv",
+                                                          TS.dwelling_rows(codes=("100100", "100200")))), S.ladder(m))
+    af = af.assign(code=lambda x: x.code.where(x.level != "sa2", x.code.map(codes)))
+    keys = lambda f: set(map(tuple, f.loc[f.level.isin(S.LEVELS), ["level", "code"]].values.tolist()))
+    assert keys(af) == keys(st), (keys(af), keys(st))
+    assert st.loc[st.level == "district", "code"].tolist() == ["001"] and st.loc[st.level == "region", "code"].tolist() == ["01"]
+    assert st.loc[st.level == "district", "employees"].tolist() == [170.0]   # T001's row: the padded code looked up
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"): f(); print("ok", n)

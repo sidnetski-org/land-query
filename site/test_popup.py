@@ -14,7 +14,7 @@ def run_area_js(calls):
     esc = re.search(r"^const esc = .*$", src, re.M).group(0)
     part = re.search(r"^// ---- area \(T-132.*?^// ---- end area$", src, re.M | re.S).group(0)
     prog = esc + "\n" + part + "\nconst calls = " + json.dumps(calls) + ";\n" + \
-        "process.stdout.write(JSON.stringify({out: calls.map(([f, a]) => eval(f)(a)), credit: AREA_CREDIT}));\n"
+        "process.stdout.write(JSON.stringify({out: calls.map(([f, ...a]) => eval(f)(...a)), credit: AREA_CREDIT}));\n"
     r = subprocess.run(["node", "-e", prog], capture_output=True, text=True, check=True)
     return json.loads(r.stdout)
 
@@ -101,6 +101,38 @@ def test_the_panel_area_block_is_left_out_or_cut_down_when_the_parcel_lacks_valu
     assert "of 10" not in bad                           # a decile out of 1 to 10 is not shown
 
 
+ST = dict(sa2={"Kelburn": ["120 employees in 30 business units (February 2026).", "None consented P."],
+               "Aro Valley": [None, "4 consented P."], "<b>": ["<script>x</script>", None]},
+          credits=["Jobs and business units: Source: Stats NZ, business demography (https://creativecommons.org/licenses/by/4.0/).",
+                   "New dwellings consented: Source: Stats NZ, Building consents issued."])
+
+
+def test_the_panel_shows_the_sa2_jobs_and_new_dwellings_lines_with_each_credit_once():
+    """T-139: the lines and credits are pipeline/area_stats.py's (the map has no wording of its own for them); a source's
+    credit shows only when its line does, once, after the NZDep credit."""
+    if not node(): return
+    full, one, none, nost, esc_ = run_area_js([["areaItems", dict(sa2_name="Kelburn", nzdep_decile=2), ST],
+                                               ["areaItems", dict(sa2_name="Aro Valley"), ST],
+                                               ["areaItems", dict(sa2_name="Thorndon"), ST],
+                                               ["areaItems", dict(sa2_name="Kelburn")],
+                                               ["areaItems", dict(sa2_name="<b>"), ST]])["out"]
+    assert "Jobs in this neighbourhood (Stats NZ, by SA2)</dt><dd>120 employees in 30 business units (February 2026).</dd>" in full
+    assert "New dwellings consented in this neighbourhood (Stats NZ, by SA2)</dt><dd>None consented P.</dd>" in full
+    assert full.count("Source: Stats NZ, business demography") == 1 and full.count("Building consents issued") == 1
+    assert full.index("This work is based on Stats NZ") < full.index("Jobs and business units: Source")
+    assert '<a href="https://creativecommons.org/licenses/by/4.0/"' in full.split("Jobs and business units")[1]
+    assert "Jobs in this" not in one and "4 consented P." in one and "business demography" not in one and "Building consents" in one
+    assert "Jobs in" not in none and "Stats NZ, business" not in none and "Building consents" not in none   # no line, no credit
+    assert "Jobs in" not in nost                                         # the file not loaded (or failed): the rest as before
+    assert "<script>" not in esc_ and "&lt;script&gt;" in esc_ and "<dd>&lt;b&gt;</dd>" in esc_
+
+
+def test_an_sa2_named_like_an_object_property_shows_no_lines():
+    if not node(): return
+    out = run_area_js([["areaItems", dict(sa2_name="constructor"), ST], ["areaItems", dict(sa2_name="__proto__"), ST]])["out"]
+    assert all("Jobs in" not in h and "New dwellings" not in h for h in out)
+
+
 def test_area_names_are_escaped_in_the_panel():
     if not node(): return
     html = run_area_js([["areaItems", dict(sa2_name='<img src=x onerror=alert(1)>', nzdep_decile=5)]])["out"][0]
@@ -113,7 +145,7 @@ def test_the_decile_is_shown_once_in_the_panel():
     src = open(os.path.join(HERE, "map.js"), encoding="utf-8").read()
     body = src[src.index("async function select(hit)"):]
     body = body[:body.index("\n// ---- pan and zoom")]
-    assert "areaItems(r)" in body and "nzdep_decile" not in body
+    assert "areaItems(r, st)" in body and "nzdep_decile" not in body
 
 if __name__ == "__main__":
     for name, f in list(globals().items()):
