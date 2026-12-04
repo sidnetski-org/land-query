@@ -608,6 +608,14 @@ def test_the_map_publish_goes_on_when_an_input_file_is_missing():
         parts = dict((p.strip() + " ").split(" ", 1) for p in line.split(";"))
         assert all(parts[k].strip() == "" for k in gone) and all(parts[k].strip() for k in parts if k not in gone), (gone, line)
 
+def test_a_failed_build_says_so_and_shows_the_end_of_its_log():
+    """Regression (5 Dec): a failing site test made publish_full.sh exit 1 with nothing in the journal (the output went
+    only to build.log). The build line must report the failure and show the log's end."""
+    src = open(os.path.join(HERE, "publish_full.sh")).read()
+    i = src.index('> "$OUT/build.log" 2>&1'); after = src[i:i + 400]
+    assert "failed: not publishing" in after and 'tail -n 25 "$OUT/build.log"' in after and "exit 1" in after, after
+
+
 def test_the_publish_fingerprint_tests_ignore_the_callers_lq_variables():
     """Regression (5 Dec): publish_full.sh exports LQ_AREA_STATS (and the other LQ_*) before running these tests; the
     fingerprint test then read the real area_stats.json and failed, so the nightly publish stopped with no message."""

@@ -80,7 +80,8 @@ if [ "${1:-}" != --no-build ]; then
     # delete this folder to force a full build (the output is byte for byte the same either way)
     export LQ_PLACES="${LQ_STATE:-$HOME/work/projects/land-query-state}/places.npz" LQ_CACHE="${LQ_STATE:-$HOME/work/projects/land-query-state}/cache"
     mkdir -p "$(dirname "$LQ_PLACES")"
-    python3 "$LQ/site/test_site.py" && python3 "$LQ/site/build_map.py" "$OUT/site" ) > "$OUT/build.log" 2>&1
+    python3 "$LQ/site/test_site.py" && python3 "$LQ/site/build_map.py" "$OUT/site" ) > "$OUT/build.log" 2>&1 \
+    || { echo "site tests or map build failed: not publishing; the end of $OUT/build.log:"; tail -n 25 "$OUT/build.log"; exit 1; }   # it exited silently before (5 Dec)
 fi
 if [ "${1:-}" = --no-build ]; then   # the page code from this clone, stamped with its hash so browsers fetch it again
   cp "$LQ/site/map.js" "$OUT/site/map.js"; cp "$LQ/site/terms.html" "$OUT/site/terms.html"
