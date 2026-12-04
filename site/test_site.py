@@ -50,6 +50,48 @@ def test_tsunami_zones_join_the_national_rows_and_draw_in_their_own_colours():
     assert B.CATS["tsunami_zone"] == tsunami.ORDER + [tsunami.NONE]   # the map's classes are the pipeline's, in order
 
 
+def test_liquefaction_classes_join_the_national_rows_as_a_hazards_measure_in_their_own_colours():
+    """T-134: liq_class and liq_pct come from LQ_LIQUEFACTION's parquet as tsunami's do; the classes are the pipeline's,
+    in its order, with Outside last; no class is drawn green (council screening, never a "safe" colour)."""
+    import duckdb, pandas as pd, sys
+    d = tempfile.mkdtemp(); nf, lf = os.path.join(d, "i.parquet"), os.path.join(d, "l.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2, 3], area_m2=[10.0, 20.0, 30.0])).to_parquet(nf)
+    pd.DataFrame(dict(parcel_id=[1, 2], liq_class=["Possible", "Outside"], liq_pct=[80.0, 0.0], liq_note=["n", "n"])).to_parquet(lf)
+    rows = duckdb.sql(f"SELECT parcel_id, liq_class, liq_pct FROM {B.national_source(nf, [(lf, B.LIQ_COLS)])} ORDER BY parcel_id").fetchall()
+    assert rows == [(1, "Possible", 80.0), (2, "Outside", 0.0), (3, None, None)], rows   # not assessed stays empty
+    m = {k: (label, group, scale) for k, label, _, group, scale in B.MEASURES}
+    assert m["liq_class"][1:] == ("Hazards", "cat") and m["liq_pct"][1:] == ("Hazards", "lin") and "not site-specific" in m["liq_class"][0]
+    assert B.NOTES["liq_class"] == ["liq_note"] and B.FIXED["liq_pct"] == (0, 100)
+    sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import liquefaction
+    assert B.CATS["liq_class"] == liquefaction.ORDER + [liquefaction.NONE]
+    pal = B.CAT_PAL["liq_class"]; assert len(pal) == len(B.CATS["liq_class"]) <= 8   # the page's shader holds 8 colours
+    for c in pal:   # no green: green above both red and blue by a margin
+        r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5)); assert not (g > r + 20 and g > b + 20), c
+    assert pal[-1] == B.CAT_PAL["tsunami_zone"][-1]   # Outside: the same neutral slate as tsunami
+    assert "Not assessed" in B.CAT_NONE["liq_class"]
+    src = open(os.path.join(HERE, "build_map.py")).read()
+    assert "(LIQUEFACTION, LIQ_COLS)] if NATIONAL and f]" in src and "TSUNAMI_COLS + LIQ_COLS:" in src   # joined and checked
+
+
+def test_a_liquefaction_file_naming_a_parcel_twice_stops_the_build():
+    import pandas as pd
+    d = tempfile.mkdtemp(); nf, lf = os.path.join(d, "index.parquet"), os.path.join(d, "parcel_liquefaction.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2])).to_parquet(nf)
+    pd.DataFrame(dict(parcel_id=[1, 1], liq_class=["Possible", "Unlikely"], liq_pct=[1.0, 1.0], liq_note=["n", "n"])).to_parquet(lf)
+    try: B.check_joins(nf, [(lf, B.LIQ_COLS)]); assert False
+    except SystemExit as e: assert "more than once" in str(e)
+
+
+def test_the_map_page_credits_tasman_for_liquefaction():
+    page = open(os.path.join(HERE, "map.html"), encoding="utf-8").read()
+    credit = "Contains data from Tasman District Council, licensed under CC BY 4.0"
+    sources = page[page.index('id="sources"'):page.index("</section>", page.index('id="sources"'))]
+    footer = page[page.index("<footer"):page.index("</footer>")]
+    assert credit in sources and credit in footer and "not site-specific" in sources
+    import sys; sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import liquefaction
+    assert any(s["credit"] == credit and s["enabled"] for s in liquefaction.SOURCES)   # the same words in each parcel's note
+
+
 def test_the_page_script_parses():
     """A syntax error in map.js leaves the page stuck on "Loading the map" (10 Nov 2026: a comment swallowed a line's end)."""
     import shutil, subprocess
@@ -300,6 +342,24 @@ def test_publish_places_tsunami_parcels_again_after_a_zones_refetch_not_only_a_n
     touch(os.path.join(d, "zones.json"), 100); touch(idx, 300); assert rebuilds()   # a newer index
 
 
+def test_publish_places_liquefaction_parcels_again_after_a_refetch_or_a_new_index():
+    """As tsunami's: liquefaction.py fetch (monthly) writes areas.json; the next publish places parcels again."""
+    import re, subprocess
+    line = next(l for l in open(os.path.join(HERE, "publish_full.sh")) if 'LIQ")/areas.parquet" ]' in l)
+    assert 'liquefaction.py" build "$NAT/index.parquet" "$(dirname "$LIQ")"' in open(os.path.join(HERE, "publish_full.sh")).read()
+    cond = re.search(r"if (.*); then", line).group(1)
+    d = tempfile.mkdtemp(); T = os.path.join(d, "parcel_liquefaction.parquet"); idx = os.path.join(d, "index.parquet")
+    def touch(path, t): open(path, "a").write("x"); os.utime(path, (t, t))
+    def rebuilds(): return subprocess.run(["bash", "-c", f"if {cond}; then echo yes; fi"], env=dict(os.environ, NAT=d, LIQ=T),
+                                          capture_output=True, text=True).stdout.strip() == "yes"
+    touch(idx, 100); touch(os.path.join(d, "areas.parquet"), 100); touch(os.path.join(d, "areas.json"), 100); touch(T, 200)
+    assert not rebuilds()
+    touch(os.path.join(d, "areas.json"), 300); assert rebuilds()
+    touch(os.path.join(d, "areas.json"), 100); touch(idx, 300); assert rebuilds()
+    pub = open(os.path.join(HERE, "publish_full.sh")).read()
+    assert pub.count('[ -s "$LIQ" ] && export LQ_LIQUEFACTION="$LIQ"') == 2   # the build and the live check
+
+
 def test_the_map_links_the_terms_of_use_and_the_build_and_publish_carry_them():
     """T-138: the map's footer links terms.html; the page says information only, never advice, no warranty, liability
     nil, and points to the credits; the build copies it beside index.html and the publish sends it to Pages, never
@@ -326,7 +386,7 @@ def test_the_map_links_the_terms_of_use_and_the_build_and_publish_carry_them():
 def run_publish_if_changed(missing=(), runs=1):
     """site/publish_if_changed.sh run as it is, in a stand-in checkout on main matching its origin, with stand-ins for
     the tests it runs, publish_full.sh and the free service's publish (each notes that it ran). The index's RUN_ID and
-    the areas, walking and tsunami files exist except those named in `missing`. Returns (exit codes, output, notes)."""
+    the areas, walking, tsunami and liquefaction files exist except those named in `missing`. Returns (exit codes, output, notes)."""
     import subprocess
     t = tempfile.mkdtemp(); lq, origin, home, data = (os.path.join(t, n) for n in ("lq", "origin.git", "home", "data"))
     for sub in ("site", "pipeline", "service/free", ".venv/bin"): os.makedirs(os.path.join(lq, sub))
@@ -334,7 +394,7 @@ def run_publish_if_changed(missing=(), runs=1):
     def script(rel, body):
         f = os.path.join(lq, rel); open(f, "w").write("#!/bin/sh\n" + body + "\n"); os.chmod(f, 0o755)
     script(".venv/bin/python", f'exec {sys.executable} "$@"')
-    for f in ("test_areas.py", "test_tsunami.py"): open(os.path.join(lq, "pipeline", f), "w").write("")
+    for f in ("test_areas.py", "test_tsunami.py", "test_liquefaction.py"): open(os.path.join(lq, "pipeline", f), "w").write("")
     script("site/publish_full.sh", 'echo map >> "$HOME/ran"')
     script("service/free/publish_free_if_changed.sh", 'echo free >> "$HOME/ran"')
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
@@ -345,11 +405,12 @@ def run_publish_if_changed(missing=(), runs=1):
     subprocess.run(git + ["-C", lq, "remote", "add", "origin", origin], **q)
     subprocess.run(git + ["-C", lq, "push", "-q", "origin", "main"], **q)
     files = dict(index=os.path.join(data, "RUN_ID"), areas=os.path.join(data, "parcel_areas.parquet"),
-                 walk=os.path.join(data, "parcel_walk.parquet"), tsunami=os.path.join(data, "parcel_tsunami.parquet"))
+                 walk=os.path.join(data, "parcel_walk.parquet"), tsunami=os.path.join(data, "parcel_tsunami.parquet"),
+                 liquefaction=os.path.join(data, "parcel_liquefaction.parquet"))
     for k, f in files.items():
         if k not in missing: open(f, "w").write("123\n")
     env = dict(os.environ, HOME=home, LQ=lq, LQ_NATIONAL=data, LQ_AREAS=files["areas"], LQ_WALK=files["walk"],
-               LQ_TSUNAMI=files["tsunami"])
+               LQ_TSUNAMI=files["tsunami"], LQ_LIQUEFACTION=files["liquefaction"])
     codes, out = [], ""
     for _ in range(runs):
         r = subprocess.run(["bash", os.path.join(HERE, "publish_if_changed.sh")], env=env, capture_output=True, text=True)
@@ -366,7 +427,7 @@ def test_the_map_publish_goes_on_when_an_input_file_is_missing():
     if not (shutil.which("git") and shutil.which("flock")): print("SKIPPED without git and flock"); return
     codes, out, ran = run_publish_if_changed()
     assert codes == [0] and ran == ["map", "free"] and "published: code " in out, out
-    for gone in (("tsunami",), ("walk",), ("areas",), ("index",), ("areas", "walk", "tsunami")):
+    for gone in (("tsunami",), ("liquefaction",), ("walk",), ("areas",), ("index",), ("areas", "walk", "tsunami", "liquefaction")):
         codes, out, ran = run_publish_if_changed(gone, runs=2)
         assert codes == [0, 0] and ran == ["map", "free"], (gone, codes, out)
         assert "published: code " in out and "nothing changed since the last publish" in out, (gone, out)
