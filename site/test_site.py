@@ -579,7 +579,9 @@ def run_publish_if_changed(missing=(), runs=1):
                  area_stats=os.path.join(data, "area_stats.json"))   # T-139: beside the area ladder's file
     for k, f in files.items():
         if k not in missing: open(f, "w").write("123\n")
-    env = dict(os.environ, HOME=home, LQ=lq, LQ_NATIONAL=data, LQ_AREAS=files["areas"], LQ_WALK=files["walk"],
+    # never the caller's LQ_* (publish_full.sh runs these tests with its own LQ_AREA_STATS exported: 5 Dec, the stray
+    # value pointed at the real area_stats.json and the "missing area_stats" case failed, stopping the publish)
+    env = dict({k: v for k, v in os.environ.items() if not k.startswith("LQ_")}, HOME=home, LQ=lq, LQ_NATIONAL=data, LQ_AREAS=files["areas"], LQ_WALK=files["walk"],
                LQ_TSUNAMI=files["tsunami"], LQ_LIQUEFACTION=files["liquefaction"], LQ_CONSERVATION=files["conservation"])
     codes, out = [], ""
     for _ in range(runs):
@@ -605,6 +607,23 @@ def test_the_map_publish_goes_on_when_an_input_file_is_missing():
         line = out[out.index("published: ") + len("published: "):].splitlines()[0]
         parts = dict((p.strip() + " ").split(" ", 1) for p in line.split(";"))
         assert all(parts[k].strip() == "" for k in gone) and all(parts[k].strip() for k in parts if k not in gone), (gone, line)
+
+def test_the_publish_fingerprint_tests_ignore_the_callers_lq_variables():
+    """Regression (5 Dec): publish_full.sh exports LQ_AREA_STATS (and the other LQ_*) before running these tests; the
+    fingerprint test then read the real area_stats.json and failed, so the nightly publish stopped with no message."""
+    import shutil
+    if not (shutil.which("git") and shutil.which("flock")): print("SKIPPED without git and flock"); return
+    d = tempfile.mkdtemp(); open(os.path.join(d, "area_stats.json"), "w").write("{}")
+    saved = {k: os.environ.get(k) for k in ("LQ_AREA_STATS", "LQ_FULL")}
+    os.environ["LQ_AREA_STATS"] = d; os.environ["LQ_FULL"] = "1"
+    try:
+        codes, out, ran = run_publish_if_changed(("area_stats",), runs=1)
+        line = out[out.index("published: ") + len("published: "):].splitlines()[0]
+        assert codes == [0] and line.rstrip().endswith("area_stats"), (codes, line)
+    finally:
+        for k, v in saved.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
 
 
 def test_the_live_check_compares_the_sa2_lines_file_with_the_build_and_with_area_stats():
