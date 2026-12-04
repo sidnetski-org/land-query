@@ -16,6 +16,15 @@ printed and kept in the provenance (review, 4 Dec: stale files were joined silen
 parcel_areas.parquet and areas.json. With --areas-if-present (the free service's publish, the host's start), a folder
 holding neither is skipped with a warning and the service answers without area columns; one of the two alone, or files
 areas.json does not describe or that name another build of the index, still stop the preparation (T-132, 5 Dec).
+
+--tsunami DIR, --liquefaction DIR (optional, T-134): pipeline/tsunami.py's and pipeline/liquefaction.py's folders
+(parcel_tsunami.parquet or parcel_liquefaction.parquet, build.json, and zones.json or areas.json). Their columns
+(HAZARD_COLS) are joined by parcel id like the area columns, and each becomes a provenance entry (`tsunami`,
+`liquefaction`) naming every council source with its licence, credit and fetch date, per tile for the tiles it covers.
+With --tsunami-if-present / --liquefaction-if-present a folder holding none of the three is skipped with a warning; a
+set cut short, a parcel named twice, a parcel file build.json does not describe (rows, sha256), a build from other
+fetches than zones.json/areas.json records, from another index build, or whose parcels are not exactly the index's
+parcels in the districts its sources cover, always stops the preparation (refused as stale: rebuild it).
 """
 import json, os, sys
 import numpy as np
@@ -27,6 +36,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 from areas import check_files
 
 TILE = 40_000
+
+# T-134: the hazard join files, each from its pipeline step's folder (site/publish_full.sh builds them for the map)
+HAZARDS = {
+    "tsunami": dict(file="parcel_tsunami.parquet", record="zones.json", builder="pipeline/tsunami.py", label="tsunami zone",
+                    cols={"tsunami_zone": "string", "tsunami_zone_pct": "double", "tsunami_zone_note": "string"}),
+    "liquefaction": dict(file="parcel_liquefaction.parquet", record="areas.json", builder="pipeline/liquefaction.py", label="liquefaction",
+                         cols={"liq_class": "string", "liq_pct": "double", "liq_note": "string"}),
+}
+HAZARD_COLS = [c for h in HAZARDS.values() for c in h["cols"]]
 
 
 def tile_keys(x0s, y0s):
@@ -87,7 +105,85 @@ def area_sources(meta, blocks):
     return out
 
 
-def prepare(index_dir, out, areas_dir=None, batch=200_000):
+def hazard_files(kind, folder, if_present=False):
+    """FOLDER to join for this hazard (tsunami, liquefaction), or None: as area_files, over the parcel file, build.json
+    and the fetch's record (zones.json or areas.json)."""
+    if not folder: return None
+    h = HAZARDS[kind]; need = (h["file"], "build.json", h["record"])
+    have = [n for n in need if os.path.isfile(os.path.join(folder, n))]
+    if len(have) == len(need): return folder
+    if not have and if_present:
+        print(f"warning: no {kind} files in {folder} ({', '.join(need)}): preparing without the {kind} columns "
+              f"({', '.join(h['cols'])})", file=sys.stderr)
+        return None
+    missing = [n for n in need if n not in have]
+    sys.exit(f"{folder}: the {kind} files are incomplete, {', '.join(missing)} missing: rebuild them ({h['builder']} build INDEX {folder})")
+
+
+def read_hazard(kind, folder, prov, index_ta):
+    """(parcel_id-indexed DataFrame of the hazard's columns, {district: source name}, the record, build.json), after
+    every check that the parcel file is this index's and its fetch's (stops with why otherwise). index_ta: the index's
+    parcel_id and territorial_authority columns (a pyarrow Table: Arrow strings, not 3 million Python ones)."""
+    import pyarrow as pa, pyarrow.compute as pc
+    from hashlib import sha256
+    h = HAZARDS[kind]; f = os.path.join(folder, h["file"])
+    redo = f"rebuild it ({h['builder']} build INDEX {folder})"
+    rec = json.load(open(os.path.join(folder, h["record"])))
+    b = json.load(open(os.path.join(folder, "build.json")))
+    df = pd.read_parquet(f)
+    lacks = [c for c in ["parcel_id"] + list(h["cols"]) if c not in df.columns]
+    if lacks: sys.exit(f"{f} lacks {lacks}: {redo}")
+    if df.parcel_id.duplicated().any(): sys.exit(f"{f}: {int(df.parcel_id.duplicated().sum()):,} parcel ids appear more than once: {redo}")
+    # build.json describes this file: written together (keep_last.replace_together), so a mismatch is a copy or a hand edit
+    if b.get("sha256"):
+        hs = sha256()
+        with open(f, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""): hs.update(chunk)
+        if hs.hexdigest() != b["sha256"]: sys.exit(f"{f} is not the file build.json describes: {redo}")
+    want_n = b.get("parcels", sum(c.get("parcels", 0) for c in (b.get("counts") or {}).values()))
+    if want_n != len(df): sys.exit(f"{f} holds {len(df):,} parcels, build.json says {want_n:,}: {redo}")
+    # ... and was placed with the fetch the record describes now: a refetch since (a new zones.json) makes it stale
+    live = {k: m for k, m in rec.items() if isinstance(m, dict) and not m.get("failed")}
+    used = b.get("sources") if b.get("sources") is not None else {k: None for k in (b.get("counts") or {})}
+    if set(used) != set(live) or any(v is not None and v != live[k].get("fetched") for k, v in used.items()):
+        sys.exit(f"{f} was placed with other fetches ({json.dumps(used, sort_keys=True)}) than {h['record']} records now "
+                 f"({json.dumps({k: m.get('fetched') for k, m in live.items()}, sort_keys=True)}): {redo}")
+    # ... on this build of the index
+    for k in ("built", "commit"):
+        a, i = b.get(f"index_{k}"), prov.get(k)
+        if a is not None and i is not None and a != i:
+            sys.exit(f"{f} was placed on the index {k} {a}, this index is {k} {i}: {redo}")
+    # ... and holds exactly the index's parcels in the districts its sources cover (an older build.json names no index:
+    # this is then the check, and it catches a file of another index whatever build.json says)
+    district = {d: k for k, m in live.items() for d in m.get("districts") or []}
+    inside = pc.is_in(index_ta.column("territorial_authority"), value_set=pa.array(sorted(district), pa.string()))
+    want = set(pc.filter(index_ta.column("parcel_id"), pc.fill_null(inside, False)).to_pylist())
+    have = set(df.parcel_id.tolist())
+    if want != have:
+        sys.exit(f"{f} is not this index's: {len(have - want):,} of its parcels are not the index's parcels in "
+                 f"{', '.join(sorted(district))}, and {len(want - have):,} of those are not in it: {redo}")
+    for c, t in h["cols"].items():
+        df[c] = df[c].astype("string" if t == "string" else "Float64")
+    return df.set_index("parcel_id")[list(h["cols"])], district, live, b
+
+
+def hazard_source(kind, live, b, blocks):
+    """The provenance entry of a hazard: every council source with its licence, credit and fetch date (and, for a source
+    kept from an earlier month, as of when), and per tile the sources whose parcels lie in it."""
+    each = {}
+    for k, m in sorted(live.items()):
+        e = dict(url=m.get("url"), licence=m.get("licence"), credit=m.get("credit") or f"{m.get('note')}; {m.get('licence')}",
+                 fetched=m.get("fetched"), districts=m.get("districts"))
+        if m.get("level"): e["level"] = m["level"]
+        if m.get("stale"): e["as_of"] = (m.get("fetched") or "")[:10]; e["stale"] = m["stale"]
+        each[k] = e
+    return dict(url=None, licence="; ".join(f"{k}: {e['licence']}" for k, e in each.items()), sources=each,
+                index=dict(built=b.get("index_built"), commit=b.get("index_commit"), parcels=b.get("parcels")),
+                by_block={blk: [dict(source=k, **{f: each[k][f] for f in ("url", "licence", "credit", "fetched", "as_of") if each[k].get(f)})
+                                for k in sorted(ks)] for blk, ks in sorted(blocks.items())})
+
+
+def prepare(index_dir, out, areas_dir=None, batch=200_000, hazards=None):
     """Write OUT/units.parquet a batch at a time, so the whole country fits in about half a gigabyte of memory (read
     whole, it took 5.3 GB: service review, 16 Nov)."""
     import pyarrow as pa, pyarrow.parquet as pq
@@ -100,6 +196,17 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000):
     keep = [c for c in src.schema_arrow.names if c not in ("titles", "title_types", "geometry_wkb")]   # never served (T-106)
     areas, areas_meta = read_areas(areas_dir) if areas_dir else (None, None)
     if areas_meta is not None: check_areas_build(areas_meta, prov)
+    # the hazard join files (T-134): every check before anything is written
+    haz = {}
+    hazards = {k: v for k, v in (hazards or {}).items() if v}
+    if hazards:
+        index_ta = pq.read_table(os.path.join(index_dir, "index.parquet"), columns=["parcel_id", "territorial_authority"])
+        for kind, folder in hazards.items():
+            df, district, live, b = read_hazard(kind, folder, prov, index_ta)
+            clash = [c for c in HAZARDS[kind]["cols"] if c in keep]
+            if clash: sys.exit(f"the index already has {clash}: prepare it without --{kind}")
+            haz[kind] = dict(df=df, district=district, live=live, build=b, blocks={})
+        del index_ta
     lacking = 0
     os.makedirs(out, exist_ok=True)
     writer, n = None, 0
@@ -123,6 +230,16 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000):
                 if c in cols: sys.exit(f"the index already has {c}: prepare it without AREAS_DIR")
                 v = got[c].astype(object).where(got[c].notna(), None).tolist()   # plain values, None for empty
                 cols[c] = pa.array(v, pa.int64() if c == "nzdep_decile" else pa.string()); names.append(c)
+        if haz:
+            ids = b.column("parcel_id").to_numpy(zero_copy_only=False)
+            ta = b.column("territorial_authority").to_pylist()
+            for kind, hz in haz.items():
+                got = hz["df"].reindex(ids)
+                for c, t in HAZARDS[kind]["cols"].items():
+                    v = got[c].astype(object).where(got[c].notna(), None).tolist()
+                    cols[c] = pa.array(v, pa.float64() if t == "double" else pa.string()); names.append(c)
+                for blk, d, placed in zip(block, ta, got.index.isin(hz["df"].index)):   # the tiles each source reaches
+                    if placed: hz["blocks"].setdefault(blk, set()).add(hz["district"][d])
         t = pa.table({c: cols[c] for c in names})
         if writer is None:
             schema = pa.schema([f.with_type(pa.string()) if pa.types.is_null(f.type) else f for f in t.schema])   # a column empty in the first batch
@@ -148,6 +265,9 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000):
         sources["meshblocks"]["index"] = dict(built=areas_meta.get("index_built"), commit=areas_meta.get("index_commit"),
                                               parcels_lacking=lacking)
         if lacking: print(f"warning: {lacking:,} of the index's {n:,} parcels are not in the area files: their area columns are empty")
+    for kind, hz in haz.items():
+        sources[kind] = hazard_source(kind, hz["live"], hz["build"], hz["blocks"])
+        print(f"{kind}: {len(hz['df']):,} parcels joined from {', '.join(sorted(hz['live']))}")
     sources["dataset"] = "national"
     sources["build"] = dict(built=prov.get("built"), commit=prov.get("commit"))
     json.dump(sources, open(os.path.join(out, "provenance.json"), "w"))
@@ -158,11 +278,25 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000):
     print(f"{n:,} parcels, {len(sources) - 2} sources -> {out}")
 
 
+USAGE = "prepare_national.py INDEX_DIR OUT_DIR [AREAS_DIR [--areas-if-present]] [--tsunami DIR [--tsunami-if-present]] [--liquefaction DIR [--liquefaction-if-present]]"
+
+
 def main(argv):
-    if_present = "--areas-if-present" in argv
-    args = [a for a in argv if a != "--areas-if-present"]
-    if len(args) not in (2, 3) or (if_present and len(args) != 3): sys.exit(__doc__)
-    prepare(args[0], args[1], area_files(args[2] if len(args) == 3 else None, if_present))
+    flags = {a for a in argv if a in ("--areas-if-present", "--tsunami-if-present", "--liquefaction-if-present")}
+    rest, opts = [], {}
+    it = iter(a for a in argv if a not in flags)
+    for a in it:
+        if a in ("--tsunami", "--liquefaction"):
+            v = next(it, None)
+            if v is None or v.startswith("--"): sys.exit(f"{a} needs a folder\n{USAGE}")
+            opts[a[2:]] = v
+        elif a.startswith("--"): sys.exit(f"unknown option {a}\n{USAGE}")
+        else: rest.append(a)
+    if len(rest) not in (2, 3) or ("--areas-if-present" in flags and len(rest) != 3): sys.exit(__doc__ + "\n" + USAGE)
+    for k in HAZARDS:
+        if f"--{k}-if-present" in flags and k not in opts: sys.exit(f"--{k}-if-present needs --{k} DIR\n{USAGE}")
+    hazards = {k: hazard_files(k, opts.get(k), f"--{k}-if-present" in flags) for k in HAZARDS}
+    prepare(rest[0], rest[1], area_files(rest[2] if len(rest) == 3 else None, "--areas-if-present" in flags), hazards=hazards)
 
 
 if __name__ == "__main__":

@@ -436,6 +436,54 @@ def test_the_map_publish_goes_on_when_an_input_file_is_missing():
         assert all(parts[k].strip() == "" for k in gone) and all(parts[k].strip() for k in parts if k not in gone), (gone, line)
 
 
+def test_the_live_check_compares_tsunami_and_liquefaction_values_with_their_files():
+    """T-134 (5 Dec): after a publish, check_live.py checks each sample parcel's tsunami zone and liquefaction class,
+    shares and notes against LQ_TSUNAMI's and LQ_LIQUEFACTION's files (as it does the area and walking values); a
+    parcel missing from a file must be empty on the map. Run against a stand-in site (curl replaced by local reads)."""
+    import importlib, json, pandas as pd
+    import check_live as C
+    site, live = tempfile.mkdtemp(), tempfile.mkdtemp()
+    build, data_url = "b123", "https://data.example"
+    cols = ["c", "tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note", "liq_class", "liq_pct", "liq_note"]
+    ids = C.FIXED + [11, 12, 13, 14, 15]
+    good = {p: ["n", None, None, None, None, None, None] for p in ids}
+    good[C.FIXED[0]] = ["n", "Red", 40.0, "zones note", None, None, None]
+    good[11] = ["n", "Outside", 2.5, "zones note", "Possible", 62.0, "liq note"]
+    tf, lf = os.path.join(site, "t.parquet"), os.path.join(site, "l.parquet")
+    pd.DataFrame(dict(parcel_id=[C.FIXED[0], 11], tsunami_zone=["Red", "Outside"], tsunami_zone_pct=[40.0, 2.54],
+                      tsunami_zone_note=["zones note", "zones note"])).to_parquet(tf)
+    pd.DataFrame(dict(parcel_id=[11], liq_class=["Possible"], liq_pct=[62.0], liq_note=["liq note"])).to_parquet(lf)
+    def write(rows):
+        for d in (site, live):
+            os.makedirs(os.path.join(d, "data", "detail"), exist_ok=True)
+            open(os.path.join(d, "BUILD.txt"), "w").write(build)
+            json.dump(dict(detail_fields=cols), open(os.path.join(d, "data", "meta.json"), "w"))
+            json.dump({}, open(os.path.join(d, "data", "search.json"), "w"))
+            json.dump({str(p): r for p, r in rows.items()}, open(os.path.join(d, "data", "detail", "0.json"), "w"))
+    def get(url):
+        if "/builds/" not in url: return f"<html>{build} {data_url}/builds/{build}/</html>".encode()
+        return open(os.path.join(live, "data", url.split(f"/builds/{build}/")[1].split("?")[0]), "rb").read()
+    old = (C.get, os.environ.get("LQ_TSUNAMI"), os.environ.get("LQ_LIQUEFACTION"), os.environ.get("LQ_DATA_URL"))
+    n_random, C.N_RANDOM = C.N_RANDOM, len(ids)   # every parcel in the sample
+    C.get = get; os.environ.update(LQ_TSUNAMI=tf, LQ_LIQUEFACTION=lf, LQ_DATA_URL=data_url)
+    import contextlib, io
+    try:
+        write(good)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out): assert C.main(site, "https://site.example") == 0, out.getvalue()
+        for p, i, v, what in [(11, 4, "Unlikely", "liquefaction"), (C.FIXED[0], 2, 41.0, "tsunami"), (12, 1, "Red", "tsunami"),
+                              (11, 6, "other note", "liquefaction")]:
+            bad = {k: list(r) for k, r in good.items()}; bad[p][i] = v; write(bad)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): assert C.main(site, "https://site.example") == 1
+            assert f"FAIL parcel {p}: {what} values" in out.getvalue(), out.getvalue()
+    finally:
+        C.get, C.N_RANDOM = old[0], n_random
+        for k, v in zip(("LQ_TSUNAMI", "LQ_LIQUEFACTION", "LQ_DATA_URL"), old[1:]):
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

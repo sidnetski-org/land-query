@@ -31,7 +31,7 @@ claude mcp add land-query --env LANDQ_RESULTS=$PWD/service/results --env LANDQ_A
 
 | Tool | What it does |
 | --- | --- |
-| `about` | Dataset, run and commit, audience, licence notes |
+| `about` | Dataset, run and commit, audience, licence notes; with the hazard files, `credits`: each council source of the tsunami and liquefaction columns with its licence and credit |
 | `columns` | Each column's kind, meaning, sources, fit flag, licence status and whether it is served |
 | `parcel` | One parcel by LINZ parcel id or exact appellation; on the national index prepared with the area files (`prepare_national.py INDEX OUT AREAS_DIR`, T-132), each row also has `area`: SA2, town, district and NZDep2023 decile in plain words, with the source and licence. The free service's publish (`service/free/publish_free_if_changed.sh`) and the host (`LANDQ_AREAS_DIR`, `service/host/start.py`) pass the area files when both are there and stop on a half set or files of another index build. The decile is in `parcel` answers only: never a `search` condition or column |
 | `search` | Parcels in a bounding box (NZTM2000, at most 20 km across) and/or matching filters; up to 500 rows per call |
@@ -40,6 +40,14 @@ claude mcp add land-query --env LANDQ_RESULTS=$PWD/service/results --env LANDQ_A
 Filters are a list of `{column, op, value}`. The ops are `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `is_null`, `not_null` and
 `contains`. Overlay columns also take `has_class`, with a class name or `{class, min_pct}`. Column names are checked
 against the catalogue and values are passed as parameters, so a query cannot run arbitrary SQL.
+
+Hazards (T-134): prepared with `--tsunami DIR` and `--liquefaction DIR` (`pipeline/tsunami.py`'s and
+`pipeline/liquefaction.py`'s folders; the free service's publish passes them from `LQ_TSUNAMI` and `LQ_LIQUEFACTION`,
+the host from `LANDQ_TSUNAMI_DIR` and `LANDQ_LIQUEFACTION_DIR`), the national index also serves `tsunami_zone`,
+`tsunami_zone_pct`, `liq_class` and `liq_pct`, which are search conditions (`liq_class = "Possible"`, `tsunami_zone`
+`in ["Red", "Orange"]`), and the notes `tsunami_zone_note` and `liq_note`, returned with every row but never a
+condition (filter on the class). A parcel file that build.json, its fetch record (`zones.json`, `areas.json`) or the
+index build does not match stops the preparation: rebuild it with the pipeline step's `build`.
 
 ## Tests
 

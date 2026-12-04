@@ -27,7 +27,7 @@ def assets(with_area=True):
     meta = {"run": "test", "all_columns": COLS, "columns": COLS, "withheld": [], "why": {}, "about": {"run": "test"},
             "column_meta": cm, "sources": {k: {"dataset": k, "licence": "✅ CC BY 4.0", "has_prov": True} for k in ("parcels", "meshblocks", "nzdep")},
             "id_files": 1, "name_files": 1, "grid_m": 20000, "max_read": 1500,
-            "not_filterable": sorted(landquery.NOT_FILTERABLE), "parcel_only": sorted(landquery.PARCEL_ONLY), "text_columns": [], "column_kinds": {}}
+            "not_filterable": sorted(landquery.NOT_FILTERABLE), "parcel_only": sorted(landquery.PARCEL_ONLY), "note_only": landquery.NOTE_ONLY, "text_columns": [], "column_kinds": {}}
     if with_area: meta["area"] = area_text.meta()
     json.dump(meta, open(os.path.join(d, "meta.json"), "w"), ensure_ascii=False)
     return d
@@ -154,6 +154,42 @@ process.stdout.write(JSON.stringify({{ status: r.status, type: r.headers.get("co
         out = json.loads(r.stdout)
         assert out["status"] == 200 and out["type"].startswith("text/plain") and out["text"] == HOME
         assert out["about"]["terms"] == landquery.TERMS_URL
+    finally: shutil.rmtree(d, ignore_errors=True); shutil.rmtree(w, ignore_errors=True)
+
+
+def test_the_worker_returns_hazard_notes_but_refuses_them_as_conditions():
+    """T-134: tsunami_zone_note and liq_note are read with the class, never a search condition (landquery.NOTE_ONLY, in
+    meta.json as note_only); the classes are conditions. A meta.json without note_only (older build_cells.py) fails
+    closed, like the other lists."""
+    if not node(): return
+    d = assets(); w = tempfile.mkdtemp()
+    meta = json.load(open(os.path.join(d, "meta.json")))
+    meta["all_columns"] += ["tsunami_zone", "tsunami_zone_note", "liq_class", "liq_note"]
+    json.dump(meta, open(os.path.join(d, "meta.json"), "w"))
+    del meta["note_only"]; json.dump(meta, open(os.path.join(d, "old.json"), "w"))
+    try:
+        src = open(os.path.join(HERE, "worker", "src", "index.js"), encoding="utf-8").read()
+        open(os.path.join(w, "index.mjs"), "w", encoding="utf-8").write(src + "\nexport { Service };\n")
+        prog = f"""
+import {{ Service }} from {json.dumps(os.path.join(w, "index.mjs"))};
+import {{ readFileSync }} from "node:fs";
+const svc = new Service({{}}, JSON.parse(readFileSync({json.dumps(d)} + "/meta.json", "utf8")));
+const out = {{}};
+for (const [c, op, v] of [["liq_note", "contains", "Possible"], ["tsunami_zone_note", "=", "x"], ["liq_note", "not_null", null],
+                          ["liq_class", "=", "Possible"], ["tsunami_zone", "in", ["Red", "Orange"]]]) {{
+  try {{ svc._condition({{ column: c, op, value: v }}); out[c + op] = "ok"; }} catch (e) {{ out[c + op] = e.message; }}
+}}
+try {{ new Service({{}}, JSON.parse(readFileSync({json.dumps(d)} + "/old.json", "utf8"))); out.old = "ok"; }} catch (e) {{ out.old = e.message; }}
+process.stdout.write(JSON.stringify(out));
+"""
+        r = subprocess.run(["node", "--input-type=module", "-e", prog], capture_output=True, text=True)
+        assert not r.returncode, r.stderr
+        out = json.loads(r.stdout)
+        assert out.pop("liq_class=") == "ok" and out.pop("tsunami_zonein") == "ok"
+        assert "meta.json lacks note_only" in out.pop("old")
+        for k, m in out.items():
+            col = "liq_note" if k.startswith("liq") else "tsunami_zone_note"
+            assert m == f"{col} is a note to read with each parcel, not a search condition: filter on {landquery.NOTE_ONLY[col]}", (k, m)
     finally: shutil.rmtree(d, ignore_errors=True); shutil.rmtree(w, ignore_errors=True)
 
 

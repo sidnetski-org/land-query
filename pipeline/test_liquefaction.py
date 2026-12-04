@@ -244,6 +244,12 @@ def test_build_writes_the_columns_note_credit_caveat_and_counts():
     assert "Level A" in n and "dated 2021-11-28" in n and "as of 2026-11-05" in n and "u (95% of the parcel)" in n
     b = json.load(open(os.path.join(d, "build.json")))
     assert b["counts"]["A council"]["not_assessed"] == 1 and b["counts"]["A council"]["Outside"] == 1 and list(b["stale"]) == ["A council"]
+    # what prepare_national.py checks the file against (5 Dec): the index build (none here: no provenance.json beside
+    # the index), the rows, the sha256, and each council's fetch as areas.json records it
+    import keep_last
+    a = json.load(open(os.path.join(d, "areas.json")))
+    assert b["index_built"] is None and b["parcels"] == 4 and b["sha256"] == keep_last.file_sha256(os.path.join(d, "parcel_liquefaction.parquet"))
+    assert b["sources"] == {c: m["fetched"] for c, m in a.items() if not m.get("failed")} and b["sources"]["A council"] == "2026-11-05T02:00:00Z"
     assert not [f for f in os.listdir(d) if f.endswith(".tmp")]
 
 

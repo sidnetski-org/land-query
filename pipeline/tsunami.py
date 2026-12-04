@@ -184,7 +184,8 @@ def build(index, out):
     # the publish reads parcel_tsunami.parquet: replaced whole, never seen half-written
     keep_last.replace_together([
         (os.path.join(out, "parcel_tsunami.parquet"), lambda p: df.to_parquet(p, compression="zstd")),
-        (os.path.join(out, "build.json"), lambda p: write_json(dict(counts=counts, stale=stale, seconds=round(time.time() - t0)), p))])
+        (os.path.join(out, "build.json"), lambda p: write_json(dict(counts=counts, stale=stale, seconds=round(time.time() - t0),
+            **keep_last.placed_record(index, os.path.join(out, "parcel_tsunami.parquet.tmp"), meta, len(df))), p))])
     print(json.dumps(counts, indent=1))
     if stale: print("STALE (kept from an earlier month):", json.dumps(stale, indent=1))
     return df

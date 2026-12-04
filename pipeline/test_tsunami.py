@@ -196,6 +196,23 @@ def test_build_from_a_kept_region_writes_as_of_into_each_parcels_note_and_lists_
     assert not [f for f in os.listdir(d) if f.endswith(".tmp")]
 
 
+def test_build_json_names_the_index_build_the_file_and_the_fetches_it_was_placed_with():
+    """5 Dec (T-134 into the query services): prepare_national.py refuses a parcel file of another index build, or one
+    placed before a refetch; build.json says which index (provenance.json beside it), its rows and sha256, and each
+    region's fetch time as zones.json had it."""
+    import pandas as pd, shapely, keep_last
+    d = first_month(); month(d, dict(MONTH1, a=RuntimeError("down")), "2026-12-04T02:00:00Z")
+    idx = os.path.join(d, "index.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2], territorial_authority=["A District", "B District"],
+                      geometry_wkb=[shapely.to_wkb(box(5, 0, 25, 10))] * 2)).to_parquet(idx)
+    json.dump(dict(built="2026-12-01T00:00:00Z", commit="abc123"), open(os.path.join(d, "provenance.json"), "w"))
+    T.build(idx, d)
+    b = json.load(open(os.path.join(d, "build.json"))); z = json.load(open(os.path.join(d, "zones.json")))
+    assert (b["index_built"], b["index_commit"], b["parcels"]) == ("2026-12-01T00:00:00Z", "abc123", 2)
+    assert b["sha256"] == keep_last.file_sha256(os.path.join(d, "parcel_tsunami.parquet"))
+    assert b["sources"] == {r: m["fetched"] for r, m in z.items() if not m.get("failed")} and b["sources"]["A"] == "2026-11-04T02:00:00Z"
+
+
 def test_the_shrink_rule_is_under_half_by_count_or_by_area():
     import keep_last as K
     prev = [box(0, 0, 10, 10)] * 4

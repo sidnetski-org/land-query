@@ -10,7 +10,7 @@ Used per source:
     reason = shrunk(new_geoms, prev_geoms)          # None, or why the new read is not trusted
     rec = kept(current_meta, prev_meta, reason, now) # the record for a kept source, or None if nothing to keep
 """
-import os
+import hashlib, json, os
 
 SHRINK = 0.5   # a new read under half of last month's areas (count or total area) is not trusted
 
@@ -49,6 +49,25 @@ def as_of_text(rec):
     if not s: return ""
     return (f"as of {rec['fetched'][:10]}: the source could not be read correctly since {s['since'][:10]} "
             f"(last tried {s['last_tried'][:10]}), so the areas read on {rec['fetched'][:10]} are kept")
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""): h.update(b)
+    return h.hexdigest()
+
+
+def placed_record(index, parcel_file, meta, parcels):
+    """What build.json says about a parcel file (tsunami.py, liquefaction.py; 5 Dec), so a reader can refuse a stale one
+    (prepare_national.py): the index build it was placed on (index_built, index_commit from provenance.json beside
+    index.parquet, as areas.json names them), its rows and sha256, and when each source it used was fetched (as
+    zones.json or areas.json records it then). parcel_file: the file as written (its temporary name, before it moves)."""
+    pf = os.path.join(os.path.dirname(os.path.abspath(index)), "provenance.json")
+    iprov = json.load(open(pf)) if os.path.exists(pf) else {}
+    return dict(index=os.path.abspath(index), index_built=iprov.get("built"), index_commit=iprov.get("commit"),
+                parcels=int(parcels), sha256=file_sha256(parcel_file),
+                sources={k: m.get("fetched") for k, m in meta.items() if not m.get("failed")})
 
 
 def replace_together(pairs):

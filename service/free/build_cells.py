@@ -21,7 +21,7 @@ in exactly one cell, the bbox columns served (a search needs them).
 import json, math, os, sys, zlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import duckdb
-from landquery import LandQuery, NOT_FILTERABLE, PARCEL_ONLY
+from landquery import LandQuery, NOT_FILTERABLE, PARCEL_ONLY, NOTE_ONLY
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 CELL_N = 170            # parcels a cell (file count: about 14,500 cells + 800 id/name files + 2,700 idx squares)
@@ -160,7 +160,7 @@ def main(results, out):
     json.dump({"run": lq.run, "all_columns": lq.all_columns, "columns": lq.columns, "withheld": lq.withheld, "why": {c: lq._why(c) for c in lq.withheld},
                "about": about, "column_meta": col_meta, "sources": srcs, "instructions": instructions(lq), "area": area_text.meta(),
                "parcels": n_all, "cells": len(index), "cell_n": CELL_N, "id_files": ID_FILES, "name_files": NAME_FILES,
-               "grid_m": GRID_M, "max_read": MAX_READ, "not_filterable": sorted(NOT_FILTERABLE), "parcel_only": sorted(PARCEL_ONLY),
+               "grid_m": GRID_M, "max_read": MAX_READ, "not_filterable": sorted(NOT_FILTERABLE), "parcel_only": sorted(PARCEL_ONLY), "note_only": NOTE_ONLY,
                "text_columns": text_columns, "column_kinds": column_kinds},
               open(os.path.join(out, "meta.json"), "w"), indent=1, default=str, ensure_ascii=False)
 

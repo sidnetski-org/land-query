@@ -6,6 +6,9 @@
 # about 1.4 GB, and serving takes about 1.1 GB at most (DuckDB is capped at 1 GB).
 # To serve the area columns (T-132), mount pipeline/areas.py's output for that index and name it:
 #   -v /path/to/areas/out:/data/areas:ro -e LANDQ_AREAS_DIR=/data/areas
+# and the tsunami and liquefaction columns (T-134), pipeline/tsunami.py's and pipeline/liquefaction.py's folders for it:
+#   -v /path/to/land-query-tsunami:/data/tsunami:ro -e LANDQ_TSUNAMI_DIR=/data/tsunami
+#   -v /path/to/land-query-liquefaction:/data/liquefaction:ro -e LANDQ_LIQUEFACTION_DIR=/data/liquefaction
 FROM python:3.12-slim
 RUN pip install --no-cache-dir "mcp==2.3.0" duckdb pandas pyarrow shapely requests uvicorn
 WORKDIR /app
