@@ -91,7 +91,7 @@ def _cell(v):
     s = str(v)
     # a text cell a spreadsheet would read as a formula (=, +, -, @, tab, CR first) gets a leading apostrophe
     # (OWASP CSV injection; chief-of-staff review 5 Dec): names come from councils and DOC, not from us. Numbers never
-    return "'" + s if s[:1] in FORMULA_START else s
+    return "'" + s if isinstance(v, str) and s[:1] in FORMULA_START else s
 
 
 def _dates(x, out):
