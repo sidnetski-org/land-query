@@ -420,7 +420,7 @@ def test_the_free_worker_gives_the_same_area_summary():
     """free/test_area_worker.py (node, hand-made assets): run here too, so the national build's check covers it."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "free"))
     import test_area_worker as W
-    for name, f in vars(W).items():
+    for name, f in list(vars(W).items()):
         if name.startswith("test_"): f()
 
 
