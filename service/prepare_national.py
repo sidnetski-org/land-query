@@ -1,4 +1,4 @@
-"""Turn a national index (T-102) into results the query service reads: prepare_national.py INDEX_DIR OUT_DIR.
+"""Turn a national index (T-102) into results the query service reads: prepare_national.py INDEX_DIR OUT_DIR [AREAS_DIR].
 
 INDEX_DIR holds index.parquet, provenance.json and run.json from a national build or release. OUT_DIR gets:
 - units.parquet: every column but the shape and title references, with parcel_id as unit_id, the 40 km tile the
@@ -6,11 +6,17 @@ INDEX_DIR holds index.parquet, provenance.json and run.json from a national buil
 - provenance.json: for each source, its address and, per tile, when it was fetched and how many records it held;
   marked "dataset": "national" so the service uses the national catalogue;
 - RUN.txt: which build this is.
+
+AREAS_DIR (optional, T-132): pipeline/areas.py's output for this index (parcel_areas.parquet, areas.json). Its
+columns AREA_COLS (area_text.py) are joined by parcel id (empty for a parcel it lacks), and its sources become the
+`meshblocks` and `nzdep` provenance entries, the same for every tile.
 """
 import json, os, sys
 import numpy as np
 import pandas as pd
 import shapely
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from area_text import AREA_COLS
 
 TILE = 40_000
 
@@ -19,7 +25,32 @@ def tile_keys(x0s, y0s):
     return [f"{int(x)}_{int(y)}" for x, y in zip(x0s, y0s)]
 
 
-def prepare(index_dir, out, batch=200_000):
+def read_areas(areas_dir):
+    """(parcel_id-indexed DataFrame of AREA_COLS, areas.json) from pipeline/areas.py's output."""
+    import pyarrow.parquet as pq
+    f = os.path.join(areas_dir, "parcel_areas.parquet")
+    have = set(pq.read_schema(f).names)   # built without the NZDep file: no decile column, so every decile is empty
+    pa = pd.read_parquet(f, columns=["parcel_id"] + [c for c in AREA_COLS if c in have])
+    if pa.parcel_id.duplicated().any(): sys.exit("parcel_areas.parquet: a parcel appears twice")
+    for c in AREA_COLS:
+        pa[c] = (pa[c] if c in pa else pd.Series(pd.NA, index=pa.index)).astype("Int64" if c == "nzdep_decile" else "string")
+    return pa.set_index("parcel_id"), json.load(open(os.path.join(areas_dir, "areas.json")))
+
+
+def area_sources(meta, blocks):
+    """The `meshblocks` and `nzdep` provenance entries from areas.json: one file each, the same for every tile."""
+    out = {}
+    mb = meta.get("meshblocks") or {}
+    out["meshblocks"] = dict(url=mb.get("url"), licence=mb.get("licence"),
+                             by_block={b: {f: mb.get(f) for f in ("fetched", "sha256", "count") if mb.get(f) is not None} for b in blocks})
+    nz = meta.get("nzdep")
+    if nz:
+        out["nzdep"] = dict(url=None, licence=f"{nz.get('publisher')}, {nz.get('licence')}", citation=nz.get("citation"),
+                            by_block={b: {f: nz.get(f) for f in ("file", "level", "areas") if nz.get(f) is not None} for b in blocks})
+    return out
+
+
+def prepare(index_dir, out, areas_dir=None, batch=200_000):
     """Write OUT/units.parquet a batch at a time, so the whole country fits in about half a gigabyte of memory (read
     whole, it took 5.3 GB: service review, 16 Nov)."""
     import pyarrow as pa, pyarrow.parquet as pq
@@ -30,6 +61,7 @@ def prepare(index_dir, out, batch=200_000):
     known = set(tile_keys(tiles[:, 0], tiles[:, 1]))
     src = pq.ParquetFile(os.path.join(index_dir, "index.parquet"))
     keep = [c for c in src.schema_arrow.names if c not in ("titles", "title_types", "geometry_wkb")]   # never served (T-106)
+    areas, areas_meta = read_areas(areas_dir) if areas_dir else (None, None)
     os.makedirs(out, exist_ok=True)
     writer, n = None, 0
     for b in src.iter_batches(batch_size=batch, columns=keep + ["geometry_wkb"]):
@@ -44,6 +76,12 @@ def prepare(index_dir, out, batch=200_000):
         cols["block_id"] = pa.array(block, pa.string())
         for k, name in enumerate(("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")):
             cols[name] = pa.array(bounds[:, k], pa.float64()); names.append(name)
+        if areas is not None:   # each parcel's area columns, by its id; empty where the area files lack it
+            got = areas.reindex(b.column("parcel_id").to_numpy(zero_copy_only=False))
+            for c in AREA_COLS:
+                if c in cols: sys.exit(f"the index already has {c}: prepare it without AREAS_DIR")
+                v = got[c].astype(object).where(got[c].notna(), None).tolist()   # plain values, None for empty
+                cols[c] = pa.array(v, pa.int64() if c == "nzdep_decile" else pa.string()); names.append(c)
         t = pa.table({c: cols[c] for c in names})
         if writer is None:
             schema = pa.schema([f.with_type(pa.string()) if pa.types.is_null(f.type) else f for f in t.schema])   # a column empty in the first batch
@@ -64,6 +102,7 @@ def prepare(index_dir, out, batch=200_000):
             if not isinstance(v, dict): continue
             s = sources.setdefault(k, dict(url=v.get("url"), same_as=v.get("same_as"), licence=v.get("licence"), by_block={}))
             s["by_block"][key] = {f: v.get(f) for f in ("fetched", "features", "sha256", "file") if v.get(f) is not None}
+    if areas_meta is not None: sources.update(area_sources(areas_meta, sorted(known)))
     sources["dataset"] = "national"
     sources["build"] = dict(built=prov.get("built"), commit=prov.get("commit"))
     json.dump(sources, open(os.path.join(out, "provenance.json"), "w"))
@@ -75,4 +114,4 @@ def prepare(index_dir, out, batch=200_000):
 
 
 if __name__ == "__main__":
-    prepare(sys.argv[1], sys.argv[2])
+    prepare(*sys.argv[1:4])

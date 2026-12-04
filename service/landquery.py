@@ -12,6 +12,7 @@ withheld, and cannot be filtered on, until the councils confirm their portal-wid
 import json, math, os, re, threading
 import duckdb
 import catalogue as cat
+from area_text import area_summary
 
 MAX_ROWS = 500
 MAX_ROWS_ALL_COLUMNS = 100   # without a `columns` list, fewer rows: a full row is about 2.4 KB of JSON (T-52)
@@ -75,7 +76,8 @@ class LandQuery:
                       ("addresses", "addresses"), ("roads", "road parcels"), ("nonprimary", "easements and covenants"),
                       ("coast", "coastline"), ("land", "land outline"), ("lakes_rivers", "lakes and rivers"),
                       ("localities", "localities"), ("elevation", "LiDAR and the 8 m elevation model"),
-                      ("districts", "Stats NZ district boundaries"), ("zoning", "council district plan zones (open licence)"), ("hazards", "council flood and coastal hazard areas (open licence)")]
+                      ("districts", "Stats NZ district boundaries"), ("zoning", "council district plan zones (open licence)"), ("hazards", "council flood and coastal hazard areas (open licence)"),
+                      ("meshblocks", "Stats NZ 2023 meshblocks and areas (SA2, town)"), ("nzdep", "the NZDep2023 deprivation index (University of Otago)")]
 
     def dataset_sources(self):
         """The sources these results were built from: for the national index, those its provenance records (a build
@@ -85,7 +87,8 @@ class LandQuery:
 
     def licence_note(self):
         if not self.national: return self.council.ABOUT["licence_note"]
-        who = ["Land Information New Zealand"] + (["Stats NZ"] if "districts" in self.prov else []) + \
+        who = ["Land Information New Zealand"] + (["Stats NZ"] if "districts" in self.prov or "meshblocks" in self.prov else []) + \
+              (["the University of Otago (NZDep2023)"] if "nzdep" in self.prov else []) + \
               (["the councils named in each tile's zoning and hazard provenance"] if ("zoning" in self.prov or "hazards" in self.prov) else []) + \
               (["Geographx (8 m elevation model)"] if "elevation" in self.prov else [])
         return "CC BY 4.0: attribute " + ", ".join(who) + "."
@@ -112,7 +115,12 @@ class LandQuery:
             except (TypeError, ValueError, OverflowError): raise QueryError("unit_id is a LINZ parcel id, a whole number") from None
         where = [dict(column="unit_id", op="=", value=int(unit_id))] if unit_id is not None else \
                 [dict(column="appellation", op="=", value=str(appellation))]
-        return self.search(where=where, columns=columns, limit=20)
+        out = self.search(where=where, columns=columns, limit=20)
+        # the parcel's area in plain words, with its credit (T-132): from the area columns returned, when there are any
+        for r in out["rows"]:
+            a = area_summary(r["values"]) if self.national else None
+            if a: r["area"] = a
+        return out
 
     def search(self, bbox=None, where=None, columns=None, limit=100, offset=0):
         cols = self._columns(columns)

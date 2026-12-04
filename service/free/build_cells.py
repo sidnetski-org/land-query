@@ -9,7 +9,7 @@ RESULTS_DIR is prepare_national.py's output (units.parquet, provenance.json, RUN
   parcels' own boxes (a search reads only cells whose parcel box meets the asked box);
 - ids/<n>.json: unit_id -> cell key, in ID_FILES files by unit_id % ID_FILES;
 - names/<n>.json: appellation -> list of cell keys, by a stable hash of the appellation;
-- meta.json: run, columns served (public audience only: withheld columns never leave the laptop), counts.
+- meta.json: run, the area summary's wording (area_text.py), columns served (public audience only: withheld columns never leave the laptop), counts.
 Checks: under 19,500 files, none over 24 MiB (the free plan's limits), every parcel in exactly one cell.
 """
 import json, os, sys, zlib
@@ -116,8 +116,9 @@ def main(results, out):
             if pv: pb[k] = pv.get("by_block", {}).get(b)
         json.dump(pb, open(os.path.join(out, "prov", f"{b}.json"), "w"), separators=(",", ":"), default=str)
     from server_text import instructions
+    import area_text   # the parcel answer's area summary (T-132): its wording, so the Worker has no copy of its own
     json.dump({"run": lq.run, "all_columns": lq.all_columns, "columns": lq.columns, "withheld": lq.withheld, "why": {c: lq._why(c) for c in lq.withheld},
-               "about": about, "column_meta": col_meta, "sources": srcs, "instructions": instructions(lq),
+               "about": about, "column_meta": col_meta, "sources": srcs, "instructions": instructions(lq), "area": area_text.meta(),
                "parcels": n_all, "cells": len(index), "cell_max": CELL_MAX, "id_files": ID_FILES, "name_files": NAME_FILES},
               open(os.path.join(out, "meta.json"), "w"), indent=1, default=str, ensure_ascii=False)
 

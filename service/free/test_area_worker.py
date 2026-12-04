@@ -1,0 +1,100 @@
+"""The free Worker's parcel answer carries the same `area` summary as service/landquery.py (T-132 step 2b), checked in
+node against a few hand-made asset files (made-up codes and names), without wrangler or the national index.
+Run: python3 service/free/test_area_worker.py   (needs node; test_free.py compares the whole answer on real data)."""
+import json, os, shutil, subprocess, sys, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import area_text
+
+COLS = ["unit_id", "appellation", "block_id", "geometry_source", "territorial_authority"] + area_text.AREA_COLS + \
+       ["bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax"]
+ROWS = [[7, "Lot 1 DP 1", "0_0", None, "Testdale District", "0000001", "100100", "Testvale North", "Testtown", 9, 0, 0, 20, 30],
+        [8, "Lot 2 DP 1", "0_0", None, "Testdale District", None, None, None, None, None, 500, 500, 540, 540],
+        [9, "Lot 3 DP 1", "0_0", None, None, "0000002", "100200", "Elsewhere", None, None, 600, 600, 610, 610]]
+
+
+def assets(with_area=True):
+    d = tempfile.mkdtemp()
+    for sub in ("cells", "ids", "prov"): os.makedirs(os.path.join(d, sub))
+    json.dump({"cols": COLS, "rows": ROWS}, open(os.path.join(d, "cells", "r.json"), "w"))
+    json.dump({str(r[0]): "r" for r in ROWS}, open(os.path.join(d, "ids", "0.json"), "w"))
+    json.dump({"meshblocks": {"sha256": "mbsha"}, "nzdep": {"file": "nzdep.txt"}}, open(os.path.join(d, "prov", "0_0.json"), "w"))
+    cm = {c: {"kind": "published", "meaning": c, "sources": ["parcels"] + (["meshblocks"] if c in area_text.AREA_COLS else []) + (["nzdep"] if c == "nzdep_decile" else []),
+              "fit": "fit", "licence_cleared": True} for c in COLS}
+    meta = {"run": "test", "all_columns": COLS, "columns": COLS, "withheld": [], "why": {}, "about": {"run": "test"},
+            "column_meta": cm, "sources": {k: {"dataset": k, "licence": "✅ CC BY 4.0", "has_prov": True} for k in ("parcels", "meshblocks", "nzdep")},
+            "id_files": 1, "name_files": 1}
+    if with_area: meta["area"] = area_text.meta()
+    json.dump(meta, open(os.path.join(d, "meta.json"), "w"), ensure_ascii=False)
+    return d
+
+
+def worker_parcels(d, ids, columns=None):
+    """Service.parcel for each id, run in node over the asset folder d (a copy of index.js that also exports Service)."""
+    w = tempfile.mkdtemp()
+    src = open(os.path.join(HERE, "worker", "src", "index.js"), encoding="utf-8").read()
+    open(os.path.join(w, "index.mjs"), "w", encoding="utf-8").write(src + "\nexport { Service };\n")
+    prog = f"""
+import {{ Service }} from {json.dumps(os.path.join(w, "index.mjs"))};
+import {{ readFileSync, existsSync }} from "node:fs";
+const D = {json.dumps(d)};
+const env = {{ ASSETS: {{ fetch: async req => {{ const p = D + new URL(req.url).pathname;
+  return existsSync(p) ? new Response(readFileSync(p)) : new Response("", {{ status: 404 }}); }} }} }};
+const meta = JSON.parse(readFileSync(D + "/meta.json", "utf8"));
+const svc = new Service(env, meta);
+const out = [];
+for (const id of {json.dumps(ids)}) out.push(await svc.parcel(id, null, {json.dumps(columns)}));
+process.stdout.write(JSON.stringify(out));
+"""
+    try:
+        r = subprocess.run(["node", "--input-type=module", "-e", prog], capture_output=True, text=True)
+        if r.returncode: raise RuntimeError(r.stderr)
+        return json.loads(r.stdout)
+    finally: shutil.rmtree(w, ignore_errors=True)
+
+
+def node():
+    if shutil.which("node"): return True
+    print("SKIPPED without node"); return False
+
+
+def test_the_worker_parcel_answer_carries_the_same_area_summary_as_landquery():
+    if not node(): return
+    d = assets()
+    try:
+        p7, p8, p9 = worker_parcels(d, [7, 8, 9])
+        for p in (p7, p8, p9):
+            row = p["rows"][0]
+            want = area_text.area_summary(row["values"])
+            assert row.get("area") == want, (row.get("area"), want)
+        a = p7["rows"][0]["area"]
+        assert (a["sa2"], a["town"], a["district"], a["nzdep_decile"]) == ("Testvale North", "Testtown", "Testdale District", 9)
+        assert "20% most deprived" in a["nzdep_meaning"] and "University of Otago" in a["credit"] and a["licence"] == "CC BY 4.0"
+        assert {"meshblocks", "nzdep"} <= set(p7["sources"]) and p7["sources"]["meshblocks"]["by_block"]["0_0"] == {"sha256": "mbsha"}
+        assert "area" not in p8["rows"][0]                                 # not placed by the area ladder
+        assert p9["rows"][0]["area"]["sources"] == ["meshblocks"] and p9["rows"][0]["area"]["nzdep_meaning"] is None
+        # only some columns asked for: the summary from those (as landquery.py)
+        (q,) = worker_parcels(d, [7], ["nzdep_decile"])
+        assert q["rows"][0]["area"] == area_text.area_summary(q["rows"][0]["values"]) and q["rows"][0]["area"]["sa2"] is None
+    finally: shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_worker_on_files_built_before_the_area_summary_answers_without_it():
+    """meta.json from an older build_cells.py has no `area`: no summary, and no error."""
+    if not node(): return
+    d = assets(with_area=False)
+    try: assert "area" not in worker_parcels(d, [7])[0]["rows"][0]
+    finally: shutil.rmtree(d, ignore_errors=True)
+
+
+def test_the_worker_has_no_wording_of_its_own():
+    """The meanings and the credit come from meta.json (area_text.meta(), written by build_cells.py), so the Worker
+    cannot drift from landquery.py."""
+    src = open(os.path.join(HERE, "worker", "src", "index.js"), encoding="utf-8").read()
+    assert "deprived areas" not in src and "University of Otago" not in src
+    assert '"area": area_text.meta()' in open(os.path.join(HERE, "build_cells.py")).read()
+
+
+if __name__ == "__main__":
+    for name, f in list(globals().items()):
+        if name.startswith("test_"): f(); print("ok", name)
