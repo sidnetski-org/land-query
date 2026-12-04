@@ -47,7 +47,7 @@ def test_the_panel_shows_sa2_town_district_and_decile_with_its_meaning_and_credi
     html = run_area_js([["areaItems", r]])["out"][0]
     for part in ("Neighbourhood (Stats NZ SA2)</dt><dd>Kelburn", "Town (Stats NZ urban or rural area)</dt><dd>Wellington",
                  "District</dt><dd>Wellington City", "Deprivation (NZDep2023)</dt><dd>2 of 10",
-                 "among the 20% least deprived areas", "Stats NZ", "University of Otago, CC BY 4.0"):
+                 "among the 20% least deprived areas", "Stats NZ", "University of Otago (Atkinson, Salmond, Crampton, Viggers and Lacey), CC BY 4.0", "Changed by land-query"):
         assert part in html.replace("&#39;", "'"), (part, html)
     assert html.startswith('<dt class="grp">Area</dt>')
 

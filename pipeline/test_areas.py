@@ -66,6 +66,41 @@ def test_ladder_rows_and_rollups():
     assert set(af.level) == {"meshblock", "sa1", "sa2", "sa3", "district", "region", "nz"}
 
 
+
+def test_a_parcel_without_a_point_is_unplaced_and_does_not_stop_the_build():
+    """Review 4 Dec: a NaN rep_x/rep_y reached GEOS's nearest search and raised GEOSException for the whole country."""
+    geoms = shapely.from_wkb(mbs().wkb.values)
+    k, how = A.place(np.array([5, np.nan, 300.0, np.inf]), np.array([5, 5.0, 5, 5]), geoms)
+    assert list(k) == [0, -1, 1, -1] and list(how) == ["inside", None, "nearest", None]
+    ix = index(); ix.loc[1, "rep_x"] = np.nan
+    pa = A.parcel_areas(ix, mbs())
+    assert pd.isna(pa.mb2023[1]) and pd.isna(pa.placed_by[1]) and pa.mb2023[0] == "0000"
+    assert A.area_figures(ix, pa).query("level == 'nz'").parcels.iloc[0] == 3
+
+
+def test_a_parcel_id_twice_in_the_index_is_refused():
+    """Review 4 Dec: the roll-up joins by id, so one id twice counted that parcel four times in every area above it."""
+    ix = pd.concat([index(), index().iloc[[0]]], ignore_index=True)
+    try: A.parcel_areas(ix, mbs()); assert False, "a duplicate parcel id must stop the build"
+    except RuntimeError as e: assert "more than once" in str(e) and "[1]" in str(e)
+
+
+def test_build_records_which_index_it_describes_and_writes_whole_files():
+    """Review 4 Dec: areas.json names the index build (provenance.json's built and commit) so the query service can
+    refuse area files made from another build."""
+    import json
+    with tempfile.TemporaryDirectory() as d:
+        ix = os.path.join(d, "ix"); mbd = os.path.join(d, "mb"); out = os.path.join(d, "out")
+        os.makedirs(ix); os.makedirs(mbd)
+        index().to_parquet(os.path.join(ix, "index.parquet"))
+        json.dump(dict(built="2026-12-03", commit="abc"), open(os.path.join(ix, "provenance.json"), "w"))
+        mbs().to_parquet(os.path.join(mbd, "meshblocks.parquet")); json.dump(dict(count=4), open(os.path.join(mbd, "meshblocks.json"), "w"))
+        A.build(os.path.join(ix, "index.parquet"), mbd, "-", out)
+        meta = json.load(open(os.path.join(out, "areas.json")))
+        assert (meta["index_built"], meta["index_commit"], meta["parcels"], meta["unplaced"]) == ("2026-12-03", "abc", 5, 1)
+        assert sorted(os.listdir(out)) == ["area_figures.parquet", "areas.json", "parcel_areas.parquet"]   # no .tmp left
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"): f(); print("ok", n)

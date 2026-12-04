@@ -5,6 +5,8 @@
 // a search reads at most MAX_CELLS cells (about MAX_CELLS * 300 parcels), so it needs a bbox unless it names a parcel.
 const MAX_ROWS = 500, MAX_ROWS_ALL_COLUMNS = 100, MAX_CONDITIONS = 20, MAX_IN_VALUES = 1000, MAX_OFFSET = 100_000;
 const MAX_BBOX_M = 20_000, WIDE_COLUMNS = 20, MAX_CELLS = 8, MAX_BODY = 64 * 1024;
+// shown with a parcel, never a search condition (T-132 review finding 6; same list as service/landquery.py)
+const NOT_FILTERABLE = new Set(["nzdep_decile"]);
 const OPS = { "=": (a, b) => a === b, "!=": (a, b) => a !== b, "<": (a, b) => a < b, "<=": (a, b) => a <= b, ">": (a, b) => a > b, ">=": (a, b) => a >= b };
 const WHOLE = new Set(["ww_pipe_year", "ww_pipe_condition_grade", "ww_pipe_dia_mm", "ws_pipe_dia_mm", "title_count", "easements_n",
   "land_covenants_n", "lidar_cells", "rbl_in_parcel_n"]);
@@ -104,6 +106,7 @@ class Service {
     if (typeof v === "number" && !Number.isFinite(v)) throw new QueryError("values must be finite numbers");
     if (!this.all.has(c)) throw new QueryError(`unknown column '${c}'`);
     if (this.withheld.has(c)) throw new QueryError(`${c} is withheld in public mode, so it cannot be filtered on (${this.meta.why[c] || "licence"})`);
+    if (NOT_FILTERABLE.has(c)) throw new QueryError(`${c} is shown with each parcel but cannot be a search condition: it describes the neighbourhood, and searching by it would list addresses by deprivation`);
     const i = c;   // resolved against a cell's own column list later
     if (OPS[op]) return { c: i, test: x => x != null && cmp(OPS[op], x, v) };
     if (op === "in") {

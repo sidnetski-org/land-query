@@ -9,7 +9,9 @@ INDEX_DIR holds index.parquet, provenance.json and run.json from a national buil
 
 AREAS_DIR (optional, T-132): pipeline/areas.py's output for this index (parcel_areas.parquet, areas.json). Its
 columns AREA_COLS (area_text.py) are joined by parcel id (empty for a parcel it lacks), and its sources become the
-`meshblocks` and `nzdep` provenance entries, the same for every tile.
+`meshblocks` and `nzdep` provenance entries, the same for every tile. Area files that name another build of the index
+(areas.json's index_built and index_commit, from 4 Dec) are refused; how many of the index's parcels they lack is
+printed and kept in the provenance (review, 4 Dec: stale files were joined silently).
 """
 import json, os, sys
 import numpy as np
@@ -37,6 +39,15 @@ def read_areas(areas_dir):
     return pa.set_index("parcel_id"), json.load(open(os.path.join(areas_dir, "areas.json")))
 
 
+def check_areas_build(meta, prov):
+    """Stop when areas.json names a different build of the index than provenance.json (built, commit). Older area files
+    name none: they pass, and the count of parcels they lack (printed, and in the provenance) is the only check."""
+    for k in ("built", "commit"):
+        a, i = meta.get(f"index_{k}"), prov.get(k)
+        if a is not None and i is not None and a != i:
+            sys.exit(f"the area files were built from the index {k} {a}, this index is {k} {i}: rebuild them (pipeline/areas.py)")
+
+
 def area_sources(meta, blocks):
     """The `meshblocks` and `nzdep` provenance entries from areas.json: one file each, the same for every tile."""
     out = {}
@@ -62,6 +73,8 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000):
     src = pq.ParquetFile(os.path.join(index_dir, "index.parquet"))
     keep = [c for c in src.schema_arrow.names if c not in ("titles", "title_types", "geometry_wkb")]   # never served (T-106)
     areas, areas_meta = read_areas(areas_dir) if areas_dir else (None, None)
+    if areas_meta is not None: check_areas_build(areas_meta, prov)
+    lacking = 0
     os.makedirs(out, exist_ok=True)
     writer, n = None, 0
     for b in src.iter_batches(batch_size=batch, columns=keep + ["geometry_wkb"]):
@@ -77,7 +90,9 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000):
         for k, name in enumerate(("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")):
             cols[name] = pa.array(bounds[:, k], pa.float64()); names.append(name)
         if areas is not None:   # each parcel's area columns, by its id; empty where the area files lack it
-            got = areas.reindex(b.column("parcel_id").to_numpy(zero_copy_only=False))
+            ids = b.column("parcel_id").to_numpy(zero_copy_only=False)
+            lacking += int((~pd.Index(ids).isin(areas.index)).sum())
+            got = areas.reindex(ids)
             for c in AREA_COLS:
                 if c in cols: sys.exit(f"the index already has {c}: prepare it without AREAS_DIR")
                 v = got[c].astype(object).where(got[c].notna(), None).tolist()   # plain values, None for empty
@@ -102,7 +117,11 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000):
             if not isinstance(v, dict): continue
             s = sources.setdefault(k, dict(url=v.get("url"), same_as=v.get("same_as"), licence=v.get("licence"), by_block={}))
             s["by_block"][key] = {f: v.get(f) for f in ("fetched", "features", "sha256", "file") if v.get(f) is not None}
-    if areas_meta is not None: sources.update(area_sources(areas_meta, sorted(known)))
+    if areas_meta is not None:
+        sources.update(area_sources(areas_meta, sorted(known)))
+        sources["meshblocks"]["index"] = dict(built=areas_meta.get("index_built"), commit=areas_meta.get("index_commit"),
+                                              parcels_lacking=lacking)
+        if lacking: print(f"warning: {lacking:,} of the index's {n:,} parcels are not in the area files: their area columns are empty")
     sources["dataset"] = "national"
     sources["build"] = dict(built=prov.get("built"), commit=prov.get("commit"))
     json.dump(sources, open(os.path.join(out, "provenance.json"), "w"))

@@ -68,8 +68,12 @@ def meshblocks(geojson, out):
 
 def place(xs, ys, geoms):
     """(index into geoms or -1, how) for each point: "inside" the meshblock holding it, "nearest" within NEAREST_M,
-    else unplaced. A point on a shared edge is in both: it takes the lowest index, so the answer is stable."""
-    pts = shapely.points(xs, ys)
+    else unplaced. A point on a shared edge is in both: it takes the lowest index, so the answer is stable. A parcel
+    without a point (empty or non-finite rep_x, rep_y) is unplaced: GEOS cannot measure from it (review, 4 Dec)."""
+    xs, ys = np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)
+    ok = np.isfinite(xs) & np.isfinite(ys)
+    pts = shapely.points(np.where(ok, xs, 0.0), np.where(ok, ys, 0.0))
+    pts[~ok] = None
     tree = shapely.STRtree(geoms)
     pi, gi = tree.query(pts, predicate="intersects")
     out = np.full(len(pts), -1, dtype=np.int64)
@@ -78,7 +82,7 @@ def place(xs, ys, geoms):
     first = np.ones(len(pi), dtype=bool); first[1:] = pi[1:] != pi[:-1]
     out[pi[first]] = gi[first]
     how = np.where(out >= 0, "inside", None).astype(object)
-    miss = np.flatnonzero(out < 0)
+    miss = np.flatnonzero((out < 0) & ok)
     if len(miss):
         mi, mg = tree.query_nearest(pts[miss], max_distance=NEAREST_M, all_matches=False)
         out[miss[mi]] = mg
@@ -110,7 +114,11 @@ def read_nzdep(path):
 
 
 def parcel_areas(index, mb, nzdep=None):
-    """One row per parcel: parcel_id, the meshblock's ladder columns, placed_by, nzdep_decile, nzdep_score."""
+    """One row per parcel: parcel_id, the meshblock's ladder columns, placed_by, nzdep_decile, nzdep_score.
+    A parcel id twice in the index is refused: the roll-up joins by id, so each copy would be counted once per copy
+    (review, 4 Dec), and the query service refuses such area files anyway."""
+    dup = index["parcel_id"][index["parcel_id"].duplicated()]
+    if len(dup): raise RuntimeError(f"index: {len(dup)} parcel ids appear more than once, for example {dup.unique()[:5].tolist()}")
     geoms = shapely.from_wkb(mb["wkb"].values)
     k, how = place(index["rep_x"].values, index["rep_y"].values, geoms)
     cols = [c for c, _ in MB_FIELDS]
@@ -181,17 +189,22 @@ def build(index_path, mb_dir, nzdep_path, out):
     nz = read_nzdep(nzdep_path) if nzdep_path and nzdep_path != "-" else None
     pa = parcel_areas(index, mb, nz)
     af = area_figures(index, pa)
+    # which build of the index these files describe, so the query service can refuse them beside another (review, 4 Dec)
+    pf = os.path.join(os.path.dirname(os.path.abspath(index_path)), "provenance.json")
+    iprov = json.load(open(pf)) if os.path.exists(pf) else {}
     os.makedirs(out, exist_ok=True)
     for df, name in ((af, "area_figures.parquet"), (pa, "parcel_areas.parquet")):   # whole files only: a cut-short write
         tmp = os.path.join(out, name + ".tmp")                                         # never looks newer than the index
         df.to_parquet(tmp, index=False); os.replace(tmp, os.path.join(out, name))
-    meta = dict(task="T-132", index=os.path.abspath(index_path), parcels=len(pa),
+    meta = dict(task="T-132", index=os.path.abspath(index_path), index_built=iprov.get("built"),
+                index_commit=iprov.get("commit"), parcels=len(pa),
                 placed=Counter(x for x in pa.placed_by.dropna()), unplaced=int(pa.placed_by.isna().sum()),
                 meshblocks=json.load(open(os.path.join(mb_dir, "meshblocks.json"))),
                 nzdep=dict(NZDEP, file=os.path.basename(nzdep_path), level=nz[0], areas=len(nz[1]),
                            parcels_with_decile=int(pa.nzdep_decile.notna().sum())) if nz else None,
                 areas={lv: int((af.level == lv).sum()) for lv, _, _ in LEVELS})
-    json.dump(meta, open(os.path.join(out, "areas.json"), "w"), indent=1, default=int)
+    tmp = os.path.join(out, "areas.json.tmp")
+    json.dump(meta, open(tmp, "w"), indent=1, default=int); os.replace(tmp, os.path.join(out, "areas.json"))
     print(json.dumps(meta, indent=1, default=int))
 
 

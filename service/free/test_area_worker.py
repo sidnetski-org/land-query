@@ -95,6 +95,32 @@ def test_the_worker_has_no_wording_of_its_own():
     assert '"area": area_text.meta()' in open(os.path.join(HERE, "build_cells.py")).read()
 
 
+def test_the_worker_refuses_the_decile_as_a_search_condition():
+    """T-132 review finding 6 (4 Dec): the decile is shown with a parcel but is never a search condition, so the service
+    cannot list addresses by how deprived their neighbourhood is. The same rule as landquery.py's NOT_FILTERABLE."""
+    if not node(): return
+    d = assets(); w = tempfile.mkdtemp()
+    try:
+        src = open(os.path.join(HERE, "worker", "src", "index.js"), encoding="utf-8").read()
+        open(os.path.join(w, "index.mjs"), "w", encoding="utf-8").write(src + "\nexport { Service };\n")
+        prog = f"""
+import {{ Service }} from {json.dumps(os.path.join(w, "index.mjs"))};
+import {{ readFileSync }} from "node:fs";
+const svc = new Service({{}}, JSON.parse(readFileSync({json.dumps(d)} + "/meta.json", "utf8")));
+const out = {{}};
+for (const [c, op, v] of [["nzdep_decile", "=", 9], ["nzdep_decile", "in", [9, 10]], ["nzdep_decile", "not_null", null], ["sa2_name", "=", "x"]]) {{
+  try {{ svc._condition({{ column: c, op, value: v }}); out[c + op] = "ok"; }} catch (e) {{ out[c + op] = e.message; }}
+}}
+process.stdout.write(JSON.stringify(out));
+"""
+        r = subprocess.run(["node", "--input-type=module", "-e", prog], capture_output=True, text=True)
+        assert not r.returncode, r.stderr
+        out = json.loads(r.stdout)
+        assert out.pop("sa2_name=") == "ok"
+        assert all("cannot be a search condition" in m for m in out.values()), out
+    finally: shutil.rmtree(d, ignore_errors=True); shutil.rmtree(w, ignore_errors=True)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

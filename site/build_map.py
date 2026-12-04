@@ -99,6 +99,9 @@ MEASURES = [
 # measures drawn by category (scale "cat"): their values are one of these, stored as its place in the list (1, 2, ...)
 CATS = {"zone_class": ["residential", "rural", "business", "industrial", "open space", "special purpose", "infrastructure", "other"],
         "tsunami_zone": ["Red", "Orange", "Yellow", "Blue", "Outside"]}
+# ranks (whole numbers 1..n) that are never averaged either: zoomed out, a cell takes the value covering most of its
+# area, as a category does. An NZDep decile is a rank of areas, never an amount (T-132 review, 4 Dec)
+RANKS = {"nzdep_decile": 10}
 # colours of a category measure whose classes have colours of their own (the page's palette otherwise)
 CAT_PAL = {"tsunami_zone": ["#d7301f", "#f28e2b", "#f2d03b", "#3f78c4", "#9b97a8"]}   # Outside a neutral slate, never a "safe" green
 # the legend's key for parcels with no value, per category measure
@@ -448,8 +451,8 @@ def blend_cells(P, order, V, cell):
                  c=np.argmax(np.stack([np.bincount(inv, w * (cc[small] == k), n) for k in range(3)]), axis=0))
     for k, a in V.items():
         v = a[small].astype("f8"); ok = np.isfinite(v); den = np.bincount(inv, w * ok, n)
-        if k in CATS:   # a category is not averaged: the cell takes the one covering most of its area
-            share = np.stack([np.bincount(inv, w * (v == i + 1), n) for i in range(len(CATS[k]))])
+        if k in CATS or k in RANKS:   # a category or rank is not averaged: the cell takes the one covering most of its area
+            share = np.stack([np.bincount(inv, w * (v == i + 1), n) for i in range(len(CATS[k]) if k in CATS else RANKS[k])])
             cells["vals"][k] = np.where(den > 0, share.argmax(axis=0) + 1.0, np.nan).astype("f4"); continue
         with np.errstate(invalid="ignore", divide="ignore"):
             cells["vals"][k] = np.where(den > 0, np.bincount(inv, np.where(ok, w * v, 0.0), n) / den, np.nan).astype("f4")

@@ -2,14 +2,17 @@
 
 One place for the wording: service/landquery.py adds `area_summary` to each parcel row; free/build_cells.py writes
 the same texts into meta.json for the free Worker; site/map.js has its own copy, checked against this one by
-site/test_site.py and service/test_area.py.
+site/test_popup.py and service/free/test_area_worker.py (run by site/test_site.py and service/test_service.py).
 """
 
 # the parcel columns the area ladder (pipeline/areas.py) adds to the query service's results (prepare_national.py)
 AREA_COLS = ["mb2023", "sa2_2023", "sa2_name", "urban_rural_name", "nzdep_decile"]
 
-NZDEP_CREDIT = ("Areas: Stats NZ, 2023 meshblocks and higher geographies, CC BY 4.0. Deprivation: NZDep2023, "
-                "University of Otago, CC BY 4.0 (Atkinson, Salmond, Crampton, Viggers and Lacey).")
+# CC BY 4.0 s3(a)(1)(B): say the data was changed, and link the licence (T-132 review finding 8, 4 Dec)
+NZDEP_CREDIT = ("Areas: Stats NZ, Meshblock Higher Geographies 2023, licensed by Stats NZ for reuse under CC BY 4.0. "
+                "Deprivation: NZDep2023, University of Otago (Atkinson, Salmond, Crampton, Viggers and Lacey), CC BY 4.0. "
+                "Licence: creativecommons.org/licenses/by/4.0. "
+                "Changed by land-query: each parcel takes the values of the meshblock that holds a point inside it.")
 NZDEP_CAVEAT = "It describes the area's people as a whole, never this parcel or who owns or lives on it."
 
 
