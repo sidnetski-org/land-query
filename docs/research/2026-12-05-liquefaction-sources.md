@@ -165,3 +165,30 @@ Sources:
 - [BOPRC website terms](https://www.boprc.govt.nz/website-terms-of-use/)
 - [QLDC GIS hub](https://gis-qldc.hub.arcgis.com/)
 - [Auckland Council user licence (not retrieved, snippet only)](https://www.aucklandcouncil.govt.nz/en/geospatial/council-open-data/user-licence-auckland-council-open-data.html)
+
+# Auckland Council open-data licence (web-read of the user licence page, 5 Dec 2026)
+
+**(1) Licence**
+
+"All data, unless specifically stated, is licensed under a Creative Commons Attribution 4.0 International Licence."
+
+**(2) Clauses on third-party data, on-supply, copying, and reuse restrictions**
+
+- Permitted reuse: "You can re-use this data in: maps, websites, printed material, published applications."
+- Heading: "Data that is licensed for one specified use only"
+- "There is a small portion of our data that is not available for re-use."
+- "This is for two main reasons:"
+- "The licence for the data, where the data was acquired from a third party under a licence, may prohibit on-supply."
+- "The data is of a sensitive nature containing personal or private information, or it is a draft and not yet released for consultation."
+- "For example, the following datasets are licensed for a specified use:" followed by "soils layer provided by LandCare", "property information from LINZ", and "DOC conservation areas".
+- "We may release some of these datasets to contractors working for us, under the terms and conditions tied to their contract."
+
+The page says nothing explicit about commercial use or copying.
+
+**(3) Attribution wording**
+
+The page gives no exact attribution text. It says: "You must attribute the data back to its original creator and have this licence associated with the data at all times. This is available from the metadata information in the Details tab of the dataset."
+
+**Which datasets the restrictions apply to**
+
+The restrictions cover "a small portion" of council data, which the page says is not available for re-use. The page names three datasets as examples of specified-use-only data: the soils layer provided by LandCare, property information from LINZ, and DOC conservation areas. Because the page introduces them with "For example," this is not a complete list. The page does not say which other datasets fall under the sensitive or draft category.
