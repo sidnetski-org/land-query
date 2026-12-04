@@ -375,7 +375,7 @@ const COUNCIL = {k:'Kāpiti Coast', p:'Porirua', n:'National index'};
 // ---- area (T-132 step 2b): the parcel's SA2, town, district and NZDep2023 decile in plain words, with the credit.
 // The wording is service/area_text.py's (site/test_popup.py runs this part in node and checks both say the same).
 const NZDEP_CAVEAT = "It describes the area's people as a whole, never this parcel or who owns or lives on it.";
-const AREA_CREDIT = 'Areas: Stats NZ, 2023 meshblocks and higher geographies, CC BY 4.0. Deprivation: NZDep2023, University of Otago, CC BY 4.0 (Atkinson, Salmond, Crampton, Viggers and Lacey).';
+const AREA_CREDIT = 'Areas: Stats NZ, Meshblock Higher Geographies 2023, licensed by Stats NZ for reuse under CC BY 4.0. Deprivation: NZDep2023, University of Otago (Atkinson, Salmond, Crampton, Viggers and Lacey), CC BY 4.0. Licence: creativecommons.org/licenses/by/4.0. Changed by land-query: each parcel takes the values of the meshblock that holds a point inside it.';
 function nzdepDecile(d){ if(d == null || typeof d === 'boolean' || d === '' || !Number.isFinite(Number(d))) return null;
   d = Math.trunc(Number(d)); return d >= 1 && d <= 10 ? d : null; }
 function nzdepMeaning(d){ d = nzdepDecile(d); if(d == null) return null;
