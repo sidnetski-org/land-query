@@ -147,3 +147,14 @@ $PY service/perf/free_counts.py ~/work/projects/land-query-free-results
 $PY -m pytest -q service/free/test_*.py service/test_service.py
 git worktree remove /tmp/lq-old
 ```
+
+## Measured on Cloudflare (lead, 5 Dec 2026 ~12:00 NZ)
+
+Deployed a1cbf74fb (5,842 files, largest 1.30 MiB; live check 0 differences). `wrangler tail` CPU per request on
+100/200/400 m boxes in central Auckland, Wellington, Christchurch and Hamilton, two warm rounds each, same script, the
+old version (6f2c880f, one file a cell) switched in by `wrangler rollback` for the comparison and then switched back:
+- old layout: 3-17 ms, median about 8, 5 of 20 over 10 ms;
+- packed (now live): 4-18 ms, median about 10, 9 of 22 over 10 ms.
+No errors and no CPU-limit outcomes in either. About 2 ms more at the median, as expected from fetching whole packs.
+Kept, because the old layout leaves room for only one or two more layers. Watch for 1102 (CPU limit) once it is used.
+If they appear: lower max_read, slim the rows, or try CELL_PACK 2 (about 8,200 files, ceiling raised to match).
