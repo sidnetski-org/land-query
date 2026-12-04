@@ -12,7 +12,9 @@ SITE_DIR is the build just published (OUT/site). Checks, against what is live:
      pipeline/tsunami.py's and pipeline/liquefaction.py's parquet files (LQ_TSUNAMI, LQ_LIQUEFACTION; T-134), and
      conservation land's class, distances, share and the map's short note (cons_note_map, what the panel shows)
      pipeline/conservation.py's (LQ_CONSERVATION; T-139), a parcel missing from the file being empty; and the page's
-     conservation group note (meta.json group_notes) is the one the build.json beside that file gives.
+     conservation group note (meta.json group_notes) is the one the build.json beside that file gives; the SA2 jobs and
+     new dwellings file (meta.json area_stats, T-139) answers as the build's copy, and the sample parcels' SA2 lines
+     are those pipeline/area_stats.py's files give (LQ_AREA_STATS).
 Prints each failure and exits 1 on any; publish_full.sh then puts the previous page back.
 Fetches use curl (the data worker refuses Python's default client), retrying any error: about 4% of TLS handshakes
 to Cloudflare drop on this network (curl exit 35), which made the first live check fail a good build (3 Dec)."""
@@ -68,7 +70,7 @@ def main(site, site_url="https://landquery.sidnetski.com"):
     meta = json.load(open(os.path.join(site, "data", "meta.json")))
     # search: one file, or split by key (whole-country build): the first, last and a seeded random key
     keys = meta.get("search_keys") or []
-    names = ["meta.json"] + ([f"search/{k}.json" for k in dict.fromkeys([keys[0], keys[-1], random.Random(build).choice(keys)])] if keys else ["search.json"])
+    names = ["meta.json"] + ([meta["area_stats"]] if meta.get("area_stats") else []) + ([f"search/{k}.json" for k in dict.fromkeys([keys[0], keys[-1], random.Random(build).choice(keys)])] if keys else ["search.json"])
     for name in names:
         try:
             live = get(data + name + v); json.loads(live)
@@ -109,6 +111,16 @@ def main(site, site_url="https://landquery.sidnetski.com"):
         for pid, *vals in duckdb.sql(f"SELECT parcel_id, {', '.join(wcols)} FROM '{walk}' WHERE parcel_id IN ({ids})").fetchall():
             wref[pid] = vals
     hrefs = hazard_refs(cols, sample)
+    sline = sfile = None   # T-139: LQ_AREA_STATS (the ladder's out folder) beside meta.area_stats
+    st_dir = os.environ.get("LQ_AREA_STATS")
+    if st_dir and meta.get("area_stats") and os.path.exists(os.path.join(st_dir, "area_stats.json")):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pipeline"))
+        import area_stats
+        try:
+            sdf, _ = area_stats.load(st_dir)
+            sline = {r["name"]: [area_stats.jobs_text(r), area_stats.dwellings_text(r)] for r in sdf[sdf.level == "sa2"].to_dict("records")}
+            sfile = json.load(open(os.path.join(site, "data", meta["area_stats"])))["sa2"]
+        except Exception as e: fails.append(f"area stats: {e}")
     fetched = {}
     for pid in sample:
         f = where[pid]
@@ -121,6 +133,10 @@ def main(site, site_url="https://landquery.sidnetski.com"):
         if pid in ref and len(acols) == 3:
             got = [row[cols.index(c)] for c in acols]
             if got != ref[pid]: fails.append(f"parcel {pid}: area values {got}, source says {ref[pid]}")
+        if sline is not None and "sa2_name" in cols:   # T-139: the panel's SA2 lines are area_stats.parquet's
+            n = row[cols.index("sa2_name")]
+            if n is not None and (sfile.get(n) or [None, None]) != sline.get(n, [None, None]):
+                fails.append(f"parcel {pid}: SA2 {n!r} lines {sfile.get(n)}, area_stats.parquet gives {sline.get(n)}")
         if pid in wref:
             got = [row[cols.index(c)] for c in wcols]
             if any((g is None) != (w is None) or (g is not None and abs(g - w) > 0.5) for g, w in zip(got, wref[pid])):

@@ -451,7 +451,11 @@ def build(mb_dir, business, dwellings_path, out):
     tmp = os.path.join(out, "area_stats.json.tmp")
     json.dump(meta, open(tmp, "w"), indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o))
     os.replace(tmp, os.path.join(out, "area_stats.json"))
-    print(json.dumps({k: v for k, v in meta.items() if k != "credits"}, indent=1, default=str)[:4000])
+    j, w = meta["business"], meta["dwellings"]
+    print(f"{out}: {meta['areas']} areas; jobs February {j['year']} (and {j['prev_year']}), {j['sa2_listed']} SA2s listed, "
+          f"{len(j['sa2_not_listed'])} not, {j['suppressed_cells']} suppressed cells, SA2s sum to {j['sum_of_sa2_employees']:,} "
+          f"employees against Stats NZ's {j['nz_employees'] or 0:,.0f} for NZ; new dwellings {w['dw_period']} and "
+          f"{w['dw_prev_period']}, {w['sa2_listed']} SA2s listed, {len(w['sa2_not_listed'])} not, {w['suppressed_cells']} suppressed cells")
     return df, meta
 
 

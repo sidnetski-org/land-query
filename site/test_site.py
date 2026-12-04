@@ -102,6 +102,60 @@ def test_the_map_page_credits_every_enabled_liquefaction_council():
     for credit in on: assert credit in sources and credit in footer, credit
 
 
+def area_stats_dir(d, names=None):
+    """pipeline/area_stats.py's files for the stand-in ladder of pipeline/test_area_stats.py, in d/stats."""
+    sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import test_area_stats as TS, area_stats as AS
+    mb = os.path.join(d, "mb"); os.makedirs(mb, exist_ok=True); m = TS.mbs()
+    if names: m["sa2_name"] = m.sa2_2023.map(names).fillna(m.sa2_name)
+    m.to_parquet(os.path.join(mb, "meshblocks.parquet"))
+    AS.build(mb, TS.write(d, "geographic-units-t.csv", TS.business_rows()),
+             TS.write(d, "New dwellings consented by 2023 statistical area 2 (Monthly).csv", TS.dwelling_rows()), os.path.join(d, "stats"))
+    return os.path.join(d, "stats")
+
+
+def with_build_env(**kw):
+    """Set build_map's module settings for a test; returns a function that puts them back."""
+    old = {k: getattr(B, k) for k in kw}
+    for k, v in kw.items(): setattr(B, k, v)
+    return lambda: [setattr(B, k, v) for k, v in old.items()]
+
+
+def test_the_sa2_jobs_and_dwellings_lines_go_to_one_file_with_each_credit_once():
+    """T-139: LQ_AREA_STATS gives data/area_sa2.json, {sa2: {name: [jobs, dwellings]}, credits: [jobs, dwellings]},
+    the lines pipeline/area_stats.py writes; meta.json names it; nothing is drawn (no colour layer)."""
+    import json
+    sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import area_stats as AS
+    d = tempfile.mkdtemp(); st = area_stats_dir(d); out = os.path.join(d, "site"); os.makedirs(os.path.join(out, "data"))
+    undo = with_build_env(NATIONAL="x", AREAS="x", AREA_STATS=st, OUT=out)
+    try: name = B.area_stats_file()
+    finally: undo()
+    assert name == "area_sa2.json"
+    f = json.load(open(os.path.join(out, "data", name)))
+    df, meta = AS.load(st)
+    alpha = df[(df.level == "sa2") & (df.code == "100100")].iloc[0].to_dict()
+    assert f["sa2"]["Alpha"] == [AS.jobs_text(alpha), AS.dwellings_text(alpha)] and "Inlet Epsilon" not in f["sa2"]
+    assert f["credits"] == [meta["credits"]["business"], meta["credits"]["dwellings"]]
+    assert not any("employ" in k or "dw_" in k for k in B.MKEYS)   # not a colour measure
+    undo = with_build_env(NATIONAL=None, AREAS="x", AREA_STATS=st, OUT=out)
+    try: assert B.area_stats_file() is None      # the councils' own builds have no SA2 names to look up
+    finally: undo()
+
+
+def test_two_sa2s_of_one_name_or_stale_stats_files_stop_the_map_build():
+    import pandas as pd
+    d = tempfile.mkdtemp(); st = area_stats_dir(d, names={"100200": "Alpha"}); out = os.path.join(d, "site"); os.makedirs(os.path.join(out, "data"))
+    undo = with_build_env(NATIONAL="x", AREAS="x", AREA_STATS=st, OUT=out)
+    try:
+        try: B.area_stats_file(); assert False, "two SA2s of one name must stop the build"
+        except SystemExit as e: assert "appear twice" in str(e) and "Alpha" in str(e)
+        d2 = tempfile.mkdtemp(); st2 = area_stats_dir(d2)
+        pd.read_parquet(os.path.join(st2, "area_stats.parquet")).head(3).to_parquet(os.path.join(st2, "area_stats.parquet"))
+        B.AREA_STATS = st2
+        try: B.area_stats_file(); assert False, "a parquet file area_stats.json does not describe must stop the build"
+        except SystemExit as e: assert "not the file area_stats.json describes" in str(e)
+    finally: undo()
+
+
 def test_conservation_land_joins_the_national_rows_in_its_own_group_and_colours():
     """T-139: cons_type, cons_dist_m, cons_pct and cons_strip_m come from LQ_CONSERVATION's parquet as liquefaction's
     do, in a group of their own; the classes are the pipeline's, in order, with "None within 5 km" last (the neutral
@@ -472,6 +526,7 @@ def test_publish_places_conservation_parcels_again_after_a_refetch_or_a_new_inde
     assert pub.count('[ -s "$CONS" ] && export LQ_CONSERVATION="$CONS"') == 2   # the build and the live check
     gate = open(os.path.join(HERE, "publish_if_changed.sh")).read()
     assert 'test_conservation.py >/dev/null' in gate and 'conservation $(mtime "$CONS")' in gate
+    assert 'test_area_stats.py >/dev/null' in gate and 'area_stats $(mtime "$STATS/area_stats.json")' in gate   # T-139
 
 
 def test_the_map_links_the_terms_of_use_and_the_build_and_publish_carry_them():
@@ -508,7 +563,7 @@ def run_publish_if_changed(missing=(), runs=1):
     def script(rel, body):
         f = os.path.join(lq, rel); open(f, "w").write("#!/bin/sh\n" + body + "\n"); os.chmod(f, 0o755)
     script(".venv/bin/python", f'exec {sys.executable} "$@"')
-    for f in ("test_areas.py", "test_tsunami.py", "test_liquefaction.py", "test_conservation.py"): open(os.path.join(lq, "pipeline", f), "w").write("")
+    for f in ("test_areas.py", "test_tsunami.py", "test_liquefaction.py", "test_conservation.py", "test_area_stats.py"): open(os.path.join(lq, "pipeline", f), "w").write("")
     script("site/publish_full.sh", 'echo map >> "$HOME/ran"')
     script("service/free/publish_free_if_changed.sh", 'echo free >> "$HOME/ran"')
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
@@ -520,7 +575,8 @@ def run_publish_if_changed(missing=(), runs=1):
     subprocess.run(git + ["-C", lq, "push", "-q", "origin", "main"], **q)
     files = dict(index=os.path.join(data, "RUN_ID"), areas=os.path.join(data, "parcel_areas.parquet"),
                  walk=os.path.join(data, "parcel_walk.parquet"), tsunami=os.path.join(data, "parcel_tsunami.parquet"),
-                 liquefaction=os.path.join(data, "parcel_liquefaction.parquet"), conservation=os.path.join(data, "parcel_conservation.parquet"))
+                 liquefaction=os.path.join(data, "parcel_liquefaction.parquet"), conservation=os.path.join(data, "parcel_conservation.parquet"),
+                 area_stats=os.path.join(data, "area_stats.json"))   # T-139: beside the area ladder's file
     for k, f in files.items():
         if k not in missing: open(f, "w").write("123\n")
     env = dict(os.environ, HOME=home, LQ=lq, LQ_NATIONAL=data, LQ_AREAS=files["areas"], LQ_WALK=files["walk"],
@@ -541,13 +597,60 @@ def test_the_map_publish_goes_on_when_an_input_file_is_missing():
     if not (shutil.which("git") and shutil.which("flock")): print("SKIPPED without git and flock"); return
     codes, out, ran = run_publish_if_changed()
     assert codes == [0] and ran == ["map", "free"] and "published: code " in out, out
-    for gone in (("tsunami",), ("liquefaction",), ("conservation",), ("walk",), ("areas",), ("index",), ("areas", "walk", "tsunami", "liquefaction", "conservation")):
+    for gone in (("tsunami",), ("liquefaction",), ("conservation",), ("walk",), ("areas",), ("index",), ("area_stats",),
+                 ("areas", "walk", "tsunami", "liquefaction", "conservation", "area_stats")):
         codes, out, ran = run_publish_if_changed(gone, runs=2)
         assert codes == [0, 0] and ran == ["map", "free"], (gone, codes, out)
         assert "published: code " in out and "nothing changed since the last publish" in out, (gone, out)
         line = out[out.index("published: ") + len("published: "):].splitlines()[0]
         parts = dict((p.strip() + " ").split(" ", 1) for p in line.split(";"))
         assert all(parts[k].strip() == "" for k in gone) and all(parts[k].strip() for k in parts if k not in gone), (gone, line)
+
+
+def test_the_live_check_compares_the_sa2_lines_file_with_the_build_and_with_area_stats():
+    """T-139: check_live.py fetches meta.area_stats's file (it must equal the build's copy), and each sample parcel's
+    SA2 lines in it must be those pipeline/area_stats.py's files give (LQ_AREA_STATS)."""
+    import contextlib, io, json, shutil
+    import check_live as C
+    d = tempfile.mkdtemp(); st = area_stats_dir(d)
+    site, live = os.path.join(d, "site"), os.path.join(d, "live"); build, data_url = "b9", "https://data.example"
+    ids = C.FIXED + [11, 12, 13, 14, 15]
+    def write(edit=None, edit_live=None):
+        for x in (site, live): shutil.rmtree(x, ignore_errors=True); os.makedirs(os.path.join(x, "data", "detail"))
+        undo = with_build_env(NATIONAL="x", AREAS="x", AREA_STATS=st, OUT=site)
+        try: name = B.area_stats_file()
+        finally: undo()
+        f = os.path.join(site, "data", name); j = json.load(open(f))
+        if edit: edit(j); json.dump(j, open(f, "w"))
+        open(os.path.join(site, "BUILD.txt"), "w").write(build)
+        json.dump(dict(detail_fields=["c", "sa2_name"], area_stats=name), open(os.path.join(site, "data", "meta.json"), "w"))
+        json.dump({}, open(os.path.join(site, "data", "search.json"), "w"))
+        json.dump({str(p): ["n", "Alpha" if p == C.FIXED[0] else ("Inlet Epsilon" if p == 11 else None)] for p in ids},
+                  open(os.path.join(site, "data", "detail", "0.json"), "w"))
+        shutil.rmtree(live); shutil.copytree(site, live)
+        if edit_live: j = json.load(open(os.path.join(live, "data", name))); edit_live(j); json.dump(j, open(os.path.join(live, "data", name), "w"))
+    def get(url):
+        if "/builds/" not in url: return f"<html>{build} {data_url}/builds/{build}/</html>".encode()
+        return open(os.path.join(live, "data", url.split(f"/builds/{build}/")[1].split("?")[0]), "rb").read()
+    old = (C.get, C.N_RANDOM, {k: os.environ.get(k) for k in ("LQ_AREA_STATS", "LQ_DATA_URL", "LQ_AREAS", "LQ_TSUNAMI", "LQ_LIQUEFACTION", "LQ_CONSERVATION", "LQ_WALK")})
+    C.get, C.N_RANDOM = get, len(ids) - len(C.FIXED)
+    for k in old[2]: os.environ.pop(k, None)
+    os.environ.update(LQ_AREA_STATS=st, LQ_DATA_URL=data_url)
+    try:
+        def run():
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): code = C.main(site, "https://site.example")
+            return code, out.getvalue()
+        write(); code, out = run(); assert code == 0, out
+        write(edit_live=lambda j: j["sa2"]["Alpha"].reverse()); code, out = run()
+        assert code == 1 and "area_sa2.json: live copy differs from the build's" in out, out
+        write(edit=lambda j: j["sa2"]["Alpha"].__setitem__(0, "1 employee.")); code, out = run()
+        assert code == 1 and "SA2 'Alpha' lines" in out and "area_stats.parquet gives" in out, out
+    finally:
+        C.get, C.N_RANDOM = old[0], old[1]
+        for k, v in old[2].items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
 
 
 def test_the_live_check_compares_tsunami_and_liquefaction_values_with_their_files():
