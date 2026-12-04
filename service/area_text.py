@@ -10,12 +10,21 @@ import math
 # the parcel columns the area ladder (pipeline/areas.py) adds to the query service's results (prepare_national.py)
 AREA_COLS = ["mb2023", "sa2_2023", "sa2_name", "urban_rural_name", "nzdep_decile"]
 
-# CC BY 4.0 s3(a)(1)(B): say the data was changed, and link the licence (T-132 review finding 8, 4 Dec)
-NZDEP_CREDIT = ("Areas: Stats NZ, Meshblock Higher Geographies 2023, licensed by Stats NZ for reuse under CC BY 4.0. "
-                "Deprivation: NZDep2023, University of Otago (Atkinson, Salmond, Crampton, Viggers and Lacey), CC BY 4.0. "
-                "Licence: creativecommons.org/licenses/by/4.0. "
-                "Changed by land-query: each parcel takes the values of the meshblock that holds a point inside it.")
-NZDEP_CAVEAT = "It describes the area's people as a whole, never this parcel or who owns or lives on it."
+# CC BY 4.0 s3(a)(1): the creators, the licence with its link, and that the data was changed (T-132 review finding 8).
+# Stats NZ's words for adapted data (stats.govt.nz/copyright, checked 5 Dec 2026); NZDep2023 credited to its authors
+# at the University of Otago, with the index's page.
+LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/"
+NZDEP_URL = ("https://www.otago.ac.nz/wellington/research/groups/research-groups-in-the-department-of-public-health/"
+             "hirp/socioeconomic-deprivation-indexes")
+NZDEP_CREDIT = ("This work is based on Stats NZ's data which are licensed by Stats NZ for reuse under the Creative Commons "
+                f"Attribution 4.0 International licence ({LICENCE_URL}): Meshblock Higher Geographies 2023. "
+                "Deprivation: NZDep2023, by Atkinson, Salmond and Crampton, University of Otago, "
+                f"CC BY 4.0 ({NZDEP_URL}). "
+                "Changed by land-query: land-query placed the areas and the decile on parcels (each parcel takes the "
+                "values of the meshblock that holds a point inside it), and the plain-language meaning is land-query's.")
+# what a decile is (NZDep2023 FAQ, updated 17 Nov 2026: areas "ranked ... between 1 and 10", "an index of relative,
+# not absolute, socioeconomic deprivation", "about 10 percent of people are living in each ... decile"): finding 9
+NZDEP_CAVEAT = "Relative, not absolute. It describes the area, not this parcel or anyone in it."
 
 
 def nzdep_decile(d):
@@ -33,8 +42,8 @@ def nzdep_meaning(d):
     """One plain line for an NZDep2023 decile (1 least deprived, 10 most), or None for no decile."""
     d = nzdep_decile(d)
     if d is None: return None
-    share = f"{10 * d}% least" if d <= 5 else f"{10 * (11 - d)}% most"
-    return f"Decile {d} of 10: among the {share} deprived areas in New Zealand. {NZDEP_CAVEAT}"
+    return (f"Decile {d} of 10 (1 least, 10 most deprived): this small area (SA1) ranked against all others in New "
+            f"Zealand; about a tenth of people live in areas of each decile. {NZDEP_CAVEAT}")
 
 
 def area_summary(values):

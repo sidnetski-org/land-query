@@ -73,7 +73,7 @@ def test_the_worker_parcel_answer_carries_the_same_area_summary_as_landquery():
             assert row.get("area") == want, (row.get("area"), want)
         a = p7["rows"][0]["area"]
         assert (a["sa2"], a["town"], a["district"], a["nzdep_decile"]) == ("Testvale North", "Testtown", "Testdale District", 9)
-        assert "20% most deprived" in a["nzdep_meaning"] and "University of Otago" in a["credit"] and a["licence"] == "CC BY 4.0"
+        assert "Decile 9 of 10 (1 least, 10 most deprived)" in a["nzdep_meaning"] and "This work is based on Stats NZ's data" in a["credit"] and a["licence"] == "CC BY 4.0"
         assert {"meshblocks", "nzdep"} <= set(p7["sources"]) and p7["sources"]["meshblocks"]["by_block"]["0_0"] == {"sha256": "mbsha"}
         assert "area" not in p8["rows"][0]                                 # not placed by the area ladder
         assert p9["rows"][0]["area"]["sources"] == ["meshblocks"] and p9["rows"][0]["area"]["nzdep_meaning"] is None
@@ -97,7 +97,8 @@ def test_the_worker_has_no_wording_of_its_own():
     """The meanings and the credit come from meta.json (area_text.meta(), written by build_cells.py), so the Worker
     cannot drift from landquery.py."""
     src = open(os.path.join(HERE, "worker", "src", "index.js"), encoding="utf-8").read()
-    assert "deprived areas" not in src and "University of Otago" not in src
+    for words in ("deprived areas", "University of Otago", "a tenth of people", "This work is based on", "Relative, not absolute"):
+        assert words not in src, words                                     # findings 8 and 9's wording: meta.json only
     assert '"area": area_text.meta()' in open(os.path.join(HERE, "build_cells.py")).read()
 
 

@@ -50,12 +50,30 @@ def test_an_odd_decile_never_stops_the_area_summary():
     assert area_text.area_summary(dict(nzdep_decile=7.0))["nzdep_decile"] == 7
 
 
-def test_decile_meanings_read_from_both_ends():
+def test_decile_meanings_say_what_a_decile_is():
+    """Review finding 9 (NZDep2023 FAQ, 17 Nov 2026): a decile ranks the small area (SA1) against all others, 1 least
+    to 10 most deprived, with about a tenth of people in areas of each decile; relative, not absolute; it describes
+    the area, not anyone in it. Before, "among the 20% most deprived areas" read as a share of areas."""
     m = area_text.nzdep_meaning
-    assert m(1).startswith("Decile 1 of 10: among the 10% least deprived areas in New Zealand.")
-    assert "50% least" in m(5) and "50% most" in m(6) and "10% most" in m(10) and "20% most" in m(9)
+    assert m(1).startswith("Decile 1 of 10 (1 least, 10 most deprived): this small area (SA1) ranked against all others")
+    assert m(9).startswith("Decile 9 of 10 ")
+    for d in range(1, 11):
+        t = m(d)
+        assert "about a tenth of people live in areas of each decile" in t and "Relative, not absolute" in t, t
+        assert "not this parcel or anyone in it" in t and "% least" not in t and "% most" not in t, t
     assert all(m(d) is None for d in (None, 0, 11, float("nan"), True))
-    assert all("never this parcel" in m(d) for d in range(1, 11))   # an area's people, not a parcel's (SOURCES.md)
+
+
+def test_the_credit_uses_stats_nzs_words_for_adapted_data_and_says_what_land_query_changed():
+    """Review finding 8 (Stats NZ copyright page, checked 5 Dec 2026): the "based on" form for adapted data, the
+    licence's link, NZDep2023's authors at Otago with its page, and that the decile was placed on parcels by
+    land-query, whose plain-language meaning it is."""
+    c = area_text.NZDEP_CREDIT
+    assert c.startswith("This work is based on Stats NZ's data which are licensed by Stats NZ for reuse under the "
+                        "Creative Commons Attribution 4.0 International licence (https://creativecommons.org/licenses/by/4.0/)")
+    assert "NZDep2023, by Atkinson, Salmond and Crampton, University of Otago, CC BY 4.0" in c
+    assert "(https://www.otago.ac.nz/wellington/research/groups/research-groups-in-the-department-of-public-health/hirp/socioeconomic-deprivation-indexes)" in c
+    assert "land-query placed the areas and the decile on parcels" in c and "the plain-language meaning is land-query's" in c
 
 
 def test_the_panel_shows_sa2_town_district_and_decile_with_its_meaning_and_credit():
@@ -64,8 +82,12 @@ def test_the_panel_shows_sa2_town_district_and_decile_with_its_meaning_and_credi
     html = run_area_js([["areaItems", r]])["out"][0]
     for part in ("Neighbourhood (Stats NZ SA2)</dt><dd>Kelburn", "Town (Stats NZ urban or rural area)</dt><dd>Wellington",
                  "District</dt><dd>Wellington City", "Deprivation of the immediate area (NZDep2023, by SA1)</dt><dd>2 of 10",
-                 "among the 20% least deprived areas", "Stats NZ", "University of Otago (Atkinson, Salmond, Crampton, Viggers and Lacey), CC BY 4.0", "Changed by land-query"):
+                 "Decile 2 of 10 (1 least, 10 most deprived): this small area (SA1)", "This work is based on Stats NZ's data",
+                 "Atkinson, Salmond and Crampton, University of Otago, CC BY 4.0", "the plain-language meaning is land-query's"):
         assert part in html.replace("&#39;", "'"), (part, html)
+    # the credit's addresses are links in the panel (the long Otago one shows its site)
+    assert '<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">creativecommons.org/licenses/by/4.0</a>' in html
+    assert '<a href="https://www.otago.ac.nz/wellington/research/groups/research-groups-in-the-department-of-public-health/hirp/socioeconomic-deprivation-indexes" target="_blank" rel="noopener">otago.ac.nz</a>' in html
     assert html.startswith('<dt class="grp">Area</dt>')
 
 
