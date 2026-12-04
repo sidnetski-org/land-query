@@ -26,3 +26,5 @@ if [ "${1:-}" != --force ] && [ "$fp" = "$(cat "$STATE" 2>/dev/null)" ]; then ec
 # the areas file may have been rebuilt by publish_full.sh (a newer index): record what was actually published
 printf '%s\n' "code $(git rev-parse HEAD); index $(cat "$NAT/RUN_ID" 2>/dev/null); areas $(stat -c %Y "$AREAS" 2>/dev/null); walk $(stat -c %Y "$WALK" 2>/dev/null); tsunami $(stat -c %Y "$TSUNAMI" 2>/dev/null)" > "$STATE"
 echo "published: $(cat "$STATE")"
+# the free query service, from the same index and area files (its own fingerprint; after the map, never before it)
+"$LQ/service/free/publish_free_if_changed.sh"
