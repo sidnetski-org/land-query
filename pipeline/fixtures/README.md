@@ -12,3 +12,7 @@
   5 Dec 2026), written without network access. The six 100 m squares are made up and lie in Pegasus Bay, off the coast,
   so they fall on no real parcel; Rept_Ref, Uncert and Notes are left empty rather than invented. Field lengths in the
   layer file are guesses.
+- `zoning/waimakariri_zones.geojson`: hand-made in the shape of Waimakariri District Council's 2025 decisions zones
+  layer (District_Plan_Decisions_Zones_2025/MapServer/11 "Zones": fields OBJECTID, NAME; the 24 NAME codes the chief
+  of staff read on 5 Dec 2026, one feature each, plus one with an empty NAME), written without network access. The
+  100 m squares are made up and lie in Pegasus Bay, off the coast, so they fall on no real parcel.
