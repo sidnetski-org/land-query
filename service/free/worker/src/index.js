@@ -324,12 +324,14 @@ async function body(req) {
   return new TextDecoder().decode(all);
 }
 
-// GET /: what this is, the credit, the notice (owner's rule: plain notices where reliance matters) and a contact
+// GET /: what this is, the credit, the notice (owner's rule: plain notices where reliance matters), the terms and a
+// contact. The same text as service/free/server_text.py's HOME, which the hosted service answers (test_area_worker.py checks)
 const HOME = `land-query: New Zealand land parcel facts from public data, as an MCP server (streamable HTTP, JSON) at /mcp.
 Tools: about, columns, parcel, search. The about tool lists every source, its licence and the credit it asks for.
 
 Notice: information only, not advice. Derived and modelled values are estimates from public data; check against the
 sources (and with the council) before relying on them. Provided as is, without warranty of any kind.
+Terms of use: https://landquery.sidnetski.com/terms.html
 Contains LINZ data (CC BY 4.0), Stats NZ data (CC BY 4.0), the NZDep2023 index (Otago, CC BY 4.0), and
 council zoning and hazard data (CC BY 4.0); OpenStreetMap-derived walking distances under the ODbL.
 Contact and source code: https://github.com/sidnetski/land-query (issues).

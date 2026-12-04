@@ -124,16 +124,25 @@ def test_a_category_is_coloured_by_its_class_and_cells_take_the_main_class():
     assert small.all() and cells["vals"]["zone_class"].tolist() == [1.0]
 
 
-def test_zoomed_out_cells_never_average_nzdep_deciles():
-    """T-132 review (4 Dec): cells blended the decile as an area-weighted mean, so decile 2 and decile 9 areas in one
-    cell drew as 5.5. A decile is a rank of areas: the cell takes the decile covering most of its area."""
+def test_the_nzdep_decile_is_not_drawn_on_the_map_but_reaches_the_panel():
+    """Review finding 7 (chief of staff, 5 Dec): the decile was a colour measure drawn parcel by parcel, which read as a
+    statement about each parcel. It is now in the side panel only: no measure, no legend or menu entry, no colour
+    file, no zoomed-out cell value; the panel's fields still carry it with the SA2 and town."""
     import numpy as np
-    P = {1: dict(rep_x=10, rep_y=10, area_m2=300, c="n"), 2: dict(rep_x=20, rep_y=20, area_m2=200, c="n"),
-         3: dict(rep_x=30, rep_y=30, area_m2=200, c="n"), 4: dict(rep_x=150, rep_y=10, area_m2=50, c="n")}
-    V = {"nzdep_decile": np.array([2, 9, 9, np.nan], "f4")}   # decile 9 over 400 m2 beats decile 2 over 300 m2
-    small, cells = B.blend_cells(P, [1, 2, 3, 4], V, 100)
-    vals = cells["vals"]["nzdep_decile"].tolist()
-    assert vals[0] == 9.0 and np.isnan(vals[1])                 # never 6.0; a cell with no decile stays empty
+    assert "nzdep_decile" not in B.MKEYS and "nzdep_decile" not in B.FIXED and "nzdep_decile" not in B.NOTES
+    assert not [m for m in B.MEASURES if m[3] == "Area" or "NZDep" in m[1] or "depriv" in m[1].lower()]
+    assert not hasattr(B, "RANKS")
+    for c in B.AREA_COLS: assert B.DETAIL.count(c) == 1, c          # in the panel's fields, once each
+    # a council parcel takes the area fields from the national index, as it takes measures it lacks
+    row = B.fill_from_national(dict(ground_mean_m=4.0), dict(nzdep_decile=3, sa2_name="Kelburn", urban_rural_name="Wellington", ground_mean_m=9.0))
+    assert row == dict(ground_mean_m=4.0, nzdep_decile=3, sa2_name="Kelburn", urban_rural_name="Wellington")
+    # with a decile in the values, no colour file and no menu entry is written for it
+    out = tempfile.mkdtemp(); old = B.OUT; B.OUT = out
+    try:
+        V = {k: np.array([1.0, 2.0, 3.0], "f4") for k in B.MKEYS}; V["nzdep_decile"] = np.array([2, 9, 5], "f4")
+        menu = B.colour_files(V)
+    finally: B.OUT = old
+    assert "nzdep_decile" not in [m["key"] for m in menu] and not os.path.exists(os.path.join(out, "data", "v", "nzdep_decile.bin.gz"))
 
 
 def test_map_joins_refuse_duplicate_ids_and_area_files_from_another_index():
@@ -289,6 +298,29 @@ def test_publish_places_tsunami_parcels_again_after_a_zones_refetch_not_only_a_n
     assert not rebuilds()                              # nothing newer than the parcel file
     touch(os.path.join(d, "zones.json"), 300); assert rebuilds()   # zones refetched
     touch(os.path.join(d, "zones.json"), 100); touch(idx, 300); assert rebuilds()   # a newer index
+
+
+def test_the_map_links_the_terms_of_use_and_the_build_and_publish_carry_them():
+    """T-138: the map's footer links terms.html; the page says information only, never advice, no warranty, liability
+    nil, and points to the credits; the build copies it beside index.html and the publish sends it to Pages, never
+    with the contact placeholder in it."""
+    import re
+    page = open(os.path.join(HERE, "map.html"), encoding="utf-8").read()
+    footer = page[page.index("<footer"):page.index("</footer>")]
+    assert '<a href="terms.html">Terms of use</a>' in footer
+    t = open(os.path.join(HERE, "terms.html"), encoding="utf-8").read()
+    text = re.sub(r"<[^>]+>", " ", t)
+    for words in ("information only", "never advice", "without warranty of any kind", "which is nil", "Nothing on the map or through the services is sold"):
+        assert words in text, words
+    assert 'href="./#sources"' in t and 'id="sources"' in page and "SOURCES.md" in t   # the credits it points to exist
+    assert "!" not in text                                                            # STYLE.md: no exclamation marks
+    assert "shutil.copy(os.path.join(here, \"terms.html\"), os.path.join(OUT, \"terms.html\"))" in open(os.path.join(HERE, "build_map.py")).read()
+    pub = open(os.path.join(HERE, "publish_full.sh")).read()
+    assert '"$OUT/site/terms.html" "$OUT/site/BUILD.txt" .' in pub and 'cp "$LQ/site/terms.html" "$OUT/site/terms.html"' in pub
+    assert pub.index("grep -q CONTACT_ADDRESS") < pub.index("PREV=$OUT.prev")       # checked before any build or deploy
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "service"))
+    import landquery
+    assert landquery.TERMS_URL.endswith("/terms.html") and "landquery.sidnetski.com" in pub   # the page's address on the site
 
 
 if __name__ == "__main__":

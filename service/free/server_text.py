@@ -1,4 +1,19 @@
-"""The MCP instructions text, as service/server.py builds it (kept in step by test_free.py)."""
+"""The MCP instructions text, as service/server.py builds it (kept in step by test_free.py), and HOME, what GET / answers
+in both services (the free Worker keeps the same text in index.js; test_area_worker.py checks they are the same)."""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from landquery import TERMS_URL
+
+HOME = f"""land-query: New Zealand land parcel facts from public data, as an MCP server (streamable HTTP, JSON) at /mcp.
+Tools: about, columns, parcel, search. The about tool lists every source, its licence and the credit it asks for.
+
+Notice: information only, not advice. Derived and modelled values are estimates from public data; check against the
+sources (and with the council) before relying on them. Provided as is, without warranty of any kind.
+Terms of use: {TERMS_URL}
+Contains LINZ data (CC BY 4.0), Stats NZ data (CC BY 4.0), the NZDep2023 index (Otago, CC BY 4.0), and
+council zoning and hazard data (CC BY 4.0); OpenStreetMap-derived walking distances under the ODbL.
+Contact and source code: https://github.com/sidnetski/land-query (issues).
+"""
 
 
 def instructions(lq):

@@ -401,9 +401,10 @@ async function select(hit){ selected = hit; draw(); const det = $('detail');
   const r = Object.fromEntries(meta.detail_fields.map((f,i)=>[f, row[i]]));
   // every measure this parcel has, grouped as in the menu; measures it lacks are left out
   const val = (c, x) => typeof x === 'string' ? x : c.key === 'ww_pipe_year' ? String(x) + ([1979, 1980].includes(x) ? ' (KCDC records many pipes with this year; it may be a placeholder)' : '') : unitFmt(x, c.unit);
-  // the area first (its decile is shown there, with what it means, not again among the measures)
+  // the area first: SA2, town, district and the NZDep decile with what it means (panel only; the decile is not a measure
+  // on the map, review finding 7)
   let items = areaItems(r), grp = '';
-  for(const c of meta.colours){ const x = r[c.key]; if(x == null || c.key === 'nzdep_decile') continue;
+  for(const c of meta.colours){ const x = r[c.key]; if(x == null) continue;
     if(c.group !== grp){ grp = c.group; items += `<dt class="grp">${esc(grp)}</dt><dd></dd>`; }
     items += `<dt>${esc(c.label)}</dt><dd>${esc(val(c, x))}</dd>`;
     // what the value refers to: the zone and its plan, or what the council's hazard area is

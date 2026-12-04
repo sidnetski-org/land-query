@@ -2,14 +2,18 @@
 #   docker build -f service/host/Dockerfile -t land-query .
 #   docker run -p 8000:8000 -e LANDQ_ALLOWED_HOSTS=your.host.name land-query
 # At start it fetches the newest national-* release (public, no key), prepares it for the service and serves MCP at
-# /mcp (stateless, JSON), with /health for the host's checks. Give it 2 GB of memory: preparing the index peaks at about 1.4 GB, and serving
-# takes about 1.1 GB at most (DuckDB is capped at 1 GB).
+# /mcp (stateless, JSON), with /health for the host's checks. Give it 2 GB of memory: preparing the index peaks at
+# about 1.4 GB, and serving takes about 1.1 GB at most (DuckDB is capped at 1 GB).
+# To serve the area columns (T-132), mount pipeline/areas.py's output for that index and name it:
+#   -v /path/to/areas/out:/data/areas:ro -e LANDQ_AREAS_DIR=/data/areas
 FROM python:3.12-slim
 RUN pip install --no-cache-dir "mcp==2.3.0" duckdb pandas pyarrow shapely requests uvicorn
 WORKDIR /app
 COPY SOURCES.md /app/SOURCES.md
 COPY pipeline/councils /app/pipeline/councils
 COPY pipeline/provenance.py /app/pipeline/provenance.py
+# prepare_national.py checks the area files with pipeline/areas.py (check_files)
+COPY pipeline/areas.py /app/pipeline/areas.py
 COPY service /app/service
 ENV LANDQ_TRANSPORT=http LANDQ_HOST=0.0.0.0 LANDQ_AUDIENCE=public LANDQ_RESULTS=/data/results PORT=8000 LANDQ_RATE=60
 EXPOSE 8000
