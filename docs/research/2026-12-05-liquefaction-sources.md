@@ -60,3 +60,108 @@ Sources:
 - [BOPRC Natural Hazards MapServer](https://gis.boprc.govt.nz/server2/rest/services/BayOfPlentyMaps/Natural_Hazards/MapServer/layers)
 - [ORC Liquefaction_Hazard_and_Set_Rural_Exposure_Union](https://services6.arcgis.com/ALxeDxaeNjQo1Mf0/ArcGIS/rest/services/Liquefaction_Hazard_and_Set_Rural_Exposure_Union/FeatureServer)
 - [Clutha GNSLiquefaction MapServer](https://gis.cluthadc.govt.nz/arcgis/rest/services/GNSLiquefaction/MapServer/0)
+
+# Council open-data licences (5 Dec 2026, read-outside summary; verify before enabling)
+
+## Summary
+
+I could only retrieve primary licence text for three of the seven sources: Christchurch, Canterbury Maps, and BOPRC's website terms. Waikato and Auckland have only search-snippet evidence, and the other sources have nothing verified.
+
+The quotes below were extracted by a summarising fetch tool, not copied directly from the page source. Check them against the live pages before relying on them.
+
+| # | Source | Status | Licence found |
+|---|---|---|---|
+| 1 | Christchurch City Council | Verified (partial) | CC BY 4.0 default; District Plan data under CC BY 3.0/4.0 NZ |
+| 2 | Environment Canterbury / Canterbury Maps | Verified, with a conflict | CC BY 4.0 on open data page; general terms restrict republishing |
+| 3 | Waikato Regional Council | Unverified (snippets only) | CC BY 4.0 default; environmental-data consent clause; hazards portal CC BY-ND 4.0 |
+| 4 | Otago Regional Council | Not found | No ORC licence found |
+| 5 | Bay of Plenty Regional Council | Website terms verified; no open-data licence found | Non-commercial website licence |
+| 6 | Queenstown Lakes District Council | Not found | Only general website copyright statement (unverified) |
+| 7 | Auckland Council | Unverified (snippets only) | CC BY 4.0 default; third-party data may prohibit on-supply |
+
+## 1. Christchurch City Council
+
+- **Geospatial page** (https://www.ccc.govt.nz/the-council/geospatial-services): "All data, unless specifically stated, is licensed under a Creative Commons Attribution 4.0 International Licence." The reader described this text as coming from a "Geospatial datasets and maps" page, so confirm which page carries it.
+- **Maps terms** (https://ccc.govt.nz/contact-us/about-this-site/terms/maps-terms): "Data is supplied under Creative Commons 4.0 BY license and is under copyright of Christchurch City Council." The page links the licence to creativecommons.org/licenses/by/4.0/legalcode, which I did not fetch.
+- **District Plan data sources** (https://ccc.govt.nz/the-council/plans-strategies-policies-and-bylaws/plans/christchurch-district-plan/additional-information/data-sources): "These data sources have been licensed for re-use under the Creative Commons 3.0 and 4.0 New Zealand licence." So some layers may carry the NZ licence instead of the international one.
+- **Not found:** the URL given in the request (ccc.govt.nz open data terms) returned 404. The gis.ccc.govt.nz root had no licence text.
+- **Commercial-use or on-supply clause:** none found on the pages above.
+
+## 2. Environment Canterbury / Canterbury Maps
+
+- **Open data page** (https://canterburymaps.govt.nz/help/open-data/): "All data unless specifically stated is licensed under a Creative Commons Attribution 4.0 International License." Suggested credit: "Sourced from the CanterburyMaps and partners and licensed for reuse under the CC BY 4.0 licence." The page says a small percentage of data is "not available for re-use," typically because it was acquired under a prohibited licence or is not owned by a partner.
+- **Terms and conditions** (https://canterburymaps.govt.nz/about/terms-and-conditions/):
+  - Clause 1: the site "may be used for personal and business purposes." It also says "you are not permitted to copy or republish any substantial amount of the information from this website" without "the prior written consent of the aforementioned Councils."
+  - Clause 2: boundary information is "derived under licence from LINZ Digital Cadastral Database (Crown Copyright Reserved)."
+  - Clause 10: "Information from this web site may not be used for the purposes of any legal disputes."
+- **Conflict to resolve:** the general terms' republishing restriction sits awkwardly with the CC BY 4.0 open-data statement. I could not tell from the sources whether the open-data licence overrides it for downloaded datasets.
+- **Not verified:** opendata.canterburymaps.govt.nz returned only the title "Canterbury Maps Open Data," so its own terms page is unconfirmed.
+- **Commercial-use or on-supply clause:** no explicit ban on commercial use. The republishing restriction above is the closest equivalent.
+
+## 3. Waikato Regional Council (unverified)
+
+- data.waikatoregion.govt.nz refused the connection. The terms page at www.waikatoregion.govt.nz/services/maps/terms-of-use returned empty content, and the other host variants failed.
+- From search snippets only:
+  - The Data Catalogue is said to be licensed under CC BY 4.0 unless otherwise specified.
+  - For environmental data, "copying, adapting or republishing requires the prior written consent of the Council." This is the most likely on-supply restriction, but the wording is unverified.
+  - The Regional Hazards Portal terms say content is "Licensed under CC BY-ND 4.0." That is a no-derivatives licence and conflicts with the CC BY default.
+  - Some data comes from GeoNet under CC BY 3.0 NZ.
+- **Commercial-use clause:** none found.
+
+## 4. Otago Regional Council (not found)
+
+- maps.orc.govt.nz returned a default "IIS Windows Server" page, not the hub.
+- orc.govt.nz environmental data page: no licence in the first 100,000 characters. The rest was not read.
+- From search snippets only, and unverified:
+  - One data.govt.nz listing shows "No License Provided."
+  - An ArcGIS layer lists ORC as copyright holder and says LINZ inputs are CC BY 4.0.
+- **Conclusion:** no ORC-wide open data licence was found. Licensing appears to vary by dataset.
+- **Commercial-use clause:** none found.
+
+## 5. Bay of Plenty Regional Council
+
+- **Website terms** (https://www.boprc.govt.nz/website-terms-of-use/), verified:
+  - "BOPRC owns all copyright and other proprietary rights in the website."
+  - BOPRC grants "a licence to reproduce, store, and use the website and the content" with the limit "for personal, informational and non-commercial purposes only."
+  - Reuse must "acknowledge the source and copyright status of the material."
+  - "Permission to reproduce third party copyrighted material must be obtained from the copyright holder(s) concerned."
+  - Reproducing or framing site material on another site requires "express written permission."
+- **Commercial-use clause:** yes. The non-commercial limit above is an explicit prohibition on commercial use. It is written for the website and its content. Whether it covers downloadable datasets is unconfirmed.
+- **Open data hub:** the URL I tried returned 404. The hub's own licence was not found. The terms page says it does not name an open data licence, and it lists envdata.boprc.govt.nz as a subsidiary site whose terms I did not check.
+- One catalogue listing shows "No License Provided" (snippet, unverified).
+
+## 6. Queenstown Lakes District Council (not found)
+
+- qldc.govt.nz home page: no licence text, but it links to the GIS hub at https://gis-qldc.hub.arcgis.com/.
+- The GIS hub page returned only the title "Spatial Data Hub," with no licence.
+- The website terms URL redirected to a bot-check page and was not retrieved.
+- From search snippets only, unverified: copyright in site material belongs to QLDC, and visitors may not reproduce it without permission except as the terms allow.
+- **Commercial-use clause:** none verified.
+
+## 7. Auckland Council (unverified)
+
+- https://www.aucklandcouncil.govt.nz/en/geospatial/council-open-data/user-licence-auckland-council-open-data.html, the aucklandcouncil.govt.nz .aspx variant, and new.aucklandcouncil.govt.nz all returned HTTP 406. The data-aucklandcouncil portal returned only its title.
+- From search snippets only, unverified:
+  - Council-owned data is licensed CC BY 4.0 unless stated otherwise.
+  - There is a category, "Data that is licensed for one specified use only."
+  - Third-party data is governed by the copyright owner's terms, and the council is not responsible for its accuracy.
+  - The user licence page says that where data was acquired from a third party under a licence, that licence "may prohibit on-supply." This is the clause you asked about. I could not read its exact wording.
+- The Cotality agreement that excludes on-supply is a private contract with a commercial data reseller. It is not a council licence, so I have not treated it as Auckland's terms.
+
+## Gaps and next steps
+
+- None of the seven sources had verified service-level terms (the ArcGIS item licence or terms of use). Those need checking in each service's item page or metadata.
+- To confirm the Auckland third-party clause, Waikato's environmental-data clause and the Canterbury conflict, open the live pages in a browser.
+- The dates matter. These pages may have changed since the search indexes were built, so check them against the current versions.
+
+Sources:
+- [CCC geospatial services](https://www.ccc.govt.nz/the-council/geospatial-services)
+- [CCC maps terms](https://ccc.govt.nz/contact-us/about-this-site/terms/maps-terms)
+- [CCC District Plan data sources](https://ccc.govt.nz/the-council/plans-strategies-policies-and-bylaws/plans/christchurch-district-plan/additional-information/data-sources)
+- [Canterbury Maps open data](https://canterburymaps.govt.nz/help/open-data/)
+- [Canterbury Maps terms and conditions](https://canterburymaps.govt.nz/about/terms-and-conditions/)
+- [Waikato terms of use (not retrieved, snippet only)](https://www.waikatoregion.govt.nz/services/maps/terms-of-use)
+- [ORC environmental data](https://www.orc.govt.nz/environment/maps-and-data/environmental-data/)
+- [BOPRC website terms](https://www.boprc.govt.nz/website-terms-of-use/)
+- [QLDC GIS hub](https://gis-qldc.hub.arcgis.com/)
+- [Auckland Council user licence (not retrieved, snippet only)](https://www.aucklandcouncil.govt.nz/en/geospatial/council-open-data/user-licence-auckland-council-open-data.html)
