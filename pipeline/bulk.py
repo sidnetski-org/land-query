@@ -246,7 +246,8 @@ def main(out):
     import hazards
     hm = hazards.fetch_all(out)
     manifest["hazards"] = dict(source="council flood and coastal hazard areas with an open licence (hazards.py)", sources=len(hm),
-                               failed=sorted(k for k, m in hm.items() if m.get("failed")), fetched=utc_now())
+                               failed=sorted(k for k, m in hm.items() if m.get("failed")),
+                               stale={k: m["stale"] for k, m in hm.items() if m.get("stale")}, fetched=utc_now())
     json.dump(manifest, open(os.path.join(out, "manifest.json"), "w"), indent=1)
     check_counts(manifest)
 

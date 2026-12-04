@@ -729,3 +729,53 @@ def test_the_council_survey_writes_topics_as_a_list(tmp_path, monkeypatch):
     cs.main(str(tmp_path))
     rows = json.load(open(tmp_path / "council_layers.json"))
     assert rows[0]["topics"] == ["flood", "zoning"]
+
+
+def _hz_src(*keys): return [dict(district=d, kind="flood", label=f"{d} flood area", urls=[d], licence="CC BY 4.0") for d in keys]
+
+
+def _hz_month(out, answers, now):
+    import hazards as H
+    def read(s):
+        a = answers[s["district"]]
+        if isinstance(a, Exception): raise a
+        return a
+    return H.fetch_all(out, _hz_src("A", "B"), read=read, now=now)
+
+
+HZ1 = dict(A=[box(0, 0, 100, 100), box(200, 0, 300, 100)], B=[box(0, 0, 50, 50)])
+
+
+def test_hazard_refetch_keeps_a_failed_empty_or_halved_source_and_takes_a_changed_one(tmp_path):
+    """T-134 follow-up: a council hazard source that fails, reads empty or shrinks under half keeps last month's areas,
+    marked stale; a changed but plausible one is taken; the other source is unaffected."""
+    import pyarrow.parquet as pq
+    d = str(tmp_path); _hz_month(d, HZ1, "2026-11-03T00:00:00Z")
+    for bad, word in [(RuntimeError("HTTP 500"), "500"), ([], "no areas"), ([box(0, 0, 40, 100)], "shrunk"), ([box(0, 0, 10, 10), box(0, 0, 10, 10)], "m2 of area")]:
+        m = _hz_month(d, dict(HZ1, A=bad), "2026-12-03T00:00:00Z")
+        assert m["A|flood"]["stale"]["since"].startswith("2026-12-03") and word in m["A|flood"]["stale"]["reason"], m["A|flood"]
+        assert m["A|flood"]["fetched"].startswith("2026-11-03") and m["A|flood"]["features"] == 2 and not m["B|flood"].get("stale")
+        assert pq.read_table(f"{d}/hazards.parquet").column("district").to_pylist().count("A") == 2
+    m = _hz_month(d, dict(HZ1, A=[box(0, 0, 150, 100)]), "2027-01-03T00:00:00Z")   # one area, but more ground: accepted
+    assert not m["A|flood"].get("stale") and m["A|flood"]["features"] == 1
+
+
+def test_hazard_refetch_reads_last_month_from_another_folder_and_labels_kept_areas_as_of(tmp_path):
+    """The national build fetches into a fresh folder: last month's areas come from LQ_HAZARDS_PREV (or prev=)."""
+    import hazards as H
+    from national_index import overlap
+    old, new = str(tmp_path / "old"), str(tmp_path / "new")
+    _hz_month(old, HZ1, "2026-11-03T00:00:00Z")
+    def read(s):
+        if s["district"] == "A": raise RuntimeError("down")
+        return HZ1[s["district"]]
+    m = H.fetch_all(new, _hz_src("A", "B"), read=read, now="2026-12-03T00:00:00Z", prev=old)
+    assert m["A|flood"].get("stale") and len(H.load(os.path.join(new, "hazards.parquet"))) == 3
+    cols = H.hazard_columns([(box(0, 0, 10, 10), None, None)] * 2, H.load(os.path.join(new, "hazards.parquet")), m, overlap, ["A", "B"])
+    assert cols[0]["flood_area_pct"] == 100.0 and "A flood area (as of 2026-11-03" in cols[0]["flood_area"]
+    assert cols[1]["flood_area"] == "B flood area"
+
+
+def test_hazard_refetch_with_nothing_to_keep_fails_the_source_as_before(tmp_path):
+    m = _hz_month(str(tmp_path), dict(HZ1, A=RuntimeError("down")), "2026-11-03T00:00:00Z")
+    assert m["A|flood"]["failed"] and not m["B|flood"].get("failed")
