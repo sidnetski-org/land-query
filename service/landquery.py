@@ -20,7 +20,10 @@ MAX_CONDITIONS = 20
 MAX_IN_VALUES = 1000         # across all `in` conditions
 # shown with a parcel, never a search condition: filtering on it would list addresses by how deprived their
 # neighbourhood is (T-132 review finding 6, 4 Dec; decided by Sid as the reversible, safer choice)
-NOT_FILTERABLE = {"nzdep_decile"}
+NOT_FILTERABLE = {"nzdep_decile", "mb2023"}
+# ... and not in a search's rows either: a page of rows in a small box is the same list, filtered by the caller; and a
+# meshblock has one decile, so its code is a decile too (free-service review 5 Dec, finding 4). `parcel` shows them.
+PARCEL_ONLY = {"nzdep_decile", "mb2023"}   # mb2023 too: joined to NZDep's meshblock table it is the decile (re-review 5 Dec)
 MAX_OFFSET = 100_000
 MAX_BBOX_M = 20_000          # a box at most 20 km across (T-59: promised, now enforced)
 WIDE_COLUMNS = 20            # asking for more columns than this counts as asking for all of them
@@ -33,6 +36,14 @@ class QueryError(ValueError):
     pass
 
 
+def _kind(v):
+    """The kind of a condition's value, as a column's kind: text, number or boolean (anything else: other)."""
+    if isinstance(v, bool): return "boolean"
+    if isinstance(v, (int, float)): return "number"
+    if isinstance(v, str): return "text"
+    return "other"
+
+
 class LandQuery:
     def __init__(self, results_dir, audience="public"):
         if audience not in ("public", "internal"): raise ValueError("audience must be 'public' or 'internal'")
@@ -42,7 +53,11 @@ class LandQuery:
         self.db.execute("SET enable_progress_bar = false")   # never on stdout, the MCP channel in stdio mode
         path = os.path.join(results_dir, "units.parquet").replace("'", "''")  # a view cannot take a parameter
         self.db.execute(f"CREATE VIEW units AS SELECT * FROM read_parquet('{path}')")
-        self.all_columns = [r[0] for r in self.db.execute("DESCRIBE units").fetchall()]
+        desc = self.db.execute("DESCRIBE units").fetchall()
+        self.all_columns = [r[0] for r in desc]
+        self.text_columns = [r[0] for r in desc if r[1] == "VARCHAR"]   # `contains` is for these (free-service review, 5 Dec)
+        # a condition's value must be of its column's kind: DuckDB would read '5' as 5, the free Worker cannot (re-review)
+        self.column_kinds = {r[0]: "text" if r[1] == "VARCHAR" else "boolean" if r[1] == "BOOLEAN" else "number" for r in desc}
         p = os.path.join(results_dir, "provenance.json")
         self.prov = json.load(open(p)) if os.path.exists(p) else {}
         # the national index (prepare_national.py) has its own sources and columns; otherwise the council's (T-102)
@@ -71,7 +86,9 @@ class LandQuery:
             run=self.run, parcels=n, audience=self.audience, columns_served=len(self.columns), columns_withheld=len(self.withheld),
             coordinates="NZTM2000 (EPSG:2193), metres; heights NZVD2016",
             licence_note=self.licence_note(),
-            caution="Derived and modelled values are estimates from public data; check against the sources before relying on them.",
+            caution="Information only, not advice. Derived and modelled values are estimates from public data; check against "
+                    "the sources (and with the council) before relying on them. Provided as is, without warranty of any kind.",
+            contact="https://github.com/sidnetski/land-query (issues)",
             boundary=self.council.ABOUT["boundary"], empty_values=self.council.ABOUT["empty_values"],   # per council (twelfth review)
             provenance_available=bool(self.prov))
 
@@ -118,15 +135,15 @@ class LandQuery:
             except (TypeError, ValueError, OverflowError): raise QueryError("unit_id is a LINZ parcel id, a whole number") from None
         where = [dict(column="unit_id", op="=", value=int(unit_id))] if unit_id is not None else \
                 [dict(column="appellation", op="=", value=str(appellation))]
-        out = self.search(where=where, columns=columns, limit=20)
+        out = self.search(where=where, columns=columns, limit=20, _parcel=True)
         # the parcel's area in plain words, with its credit (T-132): from the area columns returned, when there are any
         for r in out["rows"]:
             a = area_summary(r["values"]) if self.national else None
             if a: r["area"] = a
         return out
 
-    def search(self, bbox=None, where=None, columns=None, limit=100, offset=0):
-        cols = self._columns(columns)
+    def search(self, bbox=None, where=None, columns=None, limit=100, offset=0, _parcel=False):
+        cols = self._columns(columns, parcel=_parcel)
         clauses, params = [], []
         if bbox is not None:
             if "bbox_xmin" not in self.all_columns: raise QueryError("these results predate parcel locations (T-36): area queries need the next rebuild")
@@ -221,13 +238,15 @@ class LandQuery:
         return cat.PUBLIC_EXCLUDE.get(c, "a source's licence is not yet confirmed" if self.national
                                       else "licence not yet confirmed in writing (T-35)")
 
-    def _columns(self, columns):
-        if not columns: return list(self.columns)
+    def _columns(self, columns, parcel=False):
+        if not columns: return [c for c in self.columns if parcel or c not in PARCEL_ONLY]
         if not isinstance(columns, (list, tuple)) or not all(isinstance(c, str) for c in columns): raise QueryError("columns is a list of column names")
         bad = [c for c in columns if c not in self.all_columns]
         if bad: raise QueryError(f"unknown columns: {bad}")
         held = [c for c in columns if c in self.withheld]
         if held: raise QueryError(f"withheld in public mode: {[(c, self._why(c)) for c in held]}")
+        only = [c for c in columns if c in PARCEL_ONLY]
+        if only and not parcel: raise QueryError(f"shown with one parcel at a time (the parcel tool), never in a search: {only}")
         return list(columns)
 
     def _condition(self, cond):
@@ -238,6 +257,10 @@ class LandQuery:
         if isinstance(v, (dict, list)) and op not in ("in", "has_class"): raise QueryError(f"op {op!r} takes a single value")
         if v is None and op not in ("is_null", "not_null"): raise QueryError(f"op {op!r} needs a value; for empty values use is_null or not_null")
         if isinstance(v, float) and not math.isfinite(v): raise QueryError("values must be finite numbers")
+        if op in OPS or op == "in":
+            k = self.column_kinds.get(c)
+            for w in (v if op == "in" and isinstance(v, list) else [v]):
+                if w is not None and k is not None and _kind(w) != k: raise QueryError(f"{c} holds {k} values: compare it with {k}, not {_kind(w)}")
         if c not in self.all_columns: raise QueryError(f"unknown column {c!r}")
         if c in self.withheld: raise QueryError(f"{c} is withheld in public mode, so it cannot be filtered on ({self._why(c)})")
         if c in NOT_FILTERABLE: raise QueryError(f"{c} is shown with each parcel but cannot be a search condition: it describes the neighbourhood, and searching by it would list addresses by deprivation")
@@ -249,6 +272,8 @@ class LandQuery:
         if op == "is_null": return f"{q} IS NULL", []
         if op == "not_null": return f"{q} IS NOT NULL", []
         if op == "contains":   # the text itself: % and _ escaped, not dropped (dropping them found nothing that holds one)
+            # text columns only: a number's text is DuckDB's (3.0), which the free Worker cannot repeat, and no use
+            if c not in self.text_columns: raise QueryError(f"op 'contains' is for text columns; {c} is not text")
             return f"CAST({q} AS VARCHAR) ILIKE ? ESCAPE '\\'", ["%" + re.sub(r"([\\%_])", r"\\\1", str(v)) + "%"]
         if op == "has_class":
             # an overlay column: class name, optionally with a minimum share of the parcel ({"class": ..., "min_pct": ...})

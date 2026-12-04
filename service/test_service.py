@@ -445,6 +445,47 @@ def test_the_decile_is_shown_but_never_a_search_condition():
             except QueryError as e: assert "cannot be a search condition" in str(e)
 
 
+def test_a_search_neither_returns_the_decile_nor_filters_by_meshblock():
+    """Free-service review 5 Dec, finding 4: a page of a search's rows is the same list as a decile filter, sorted by the
+    caller; and a meshblock has one decile, so its code is one too. `parcel` still shows the decile."""
+    try: out = national_fixture(AREA_ROWS)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    lq = LandQuery(out, "public")
+    assert lq.parcel(7)["rows"][0]["values"]["nzdep_decile"] == 9
+    assert all("nzdep_decile" not in r["values"] for r in lq.search(bbox=[0, 0, 1000, 1000])["rows"])
+    assert lq.search(bbox=[0, 0, 1000, 1000], columns=[])["rows"] and "nzdep_decile" not in lq.search(columns=[])["rows"][0]["values"]
+    for kw in (dict(columns=["nzdep_decile"]), dict(columns=["area_m2", "nzdep_decile"]),
+               dict(where=[dict(column="mb2023", op="=", value="0000001")]), dict(where=[dict(column="mb2023", op="in", value=["0000001"])])):
+        try: lq.search(**kw); assert False, f"{kw} must be refused"
+        except QueryError as e: assert "never in a search" in str(e) or "cannot be a search condition" in str(e), e
+    assert lq.search(where=[dict(column="sa2_name", op="=", value="Testvale North")])["total"] == 1   # SA2: many deciles, fine
+
+
+def test_a_condition_value_of_another_kind_is_refused():
+    """Re-review 5 Dec: DuckDB read '7' as 7 where the free Worker found nothing; both now refuse it, in `in` too."""
+    try: out = national_fixture(AREA_ROWS)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    lq = LandQuery(out, "public")
+    for cond in (dict(column="unit_id", op="=", value="7"), dict(column="appellation", op="in", value=["Lot 1 DP 1", 5]),
+                 dict(column="area_m2", op=">", value=True)):
+        try: lq.search(where=[cond]); assert False, cond
+        except QueryError as e: assert "holds" in str(e) and "values: compare it with" in str(e), e
+    assert lq.search(where=[dict(column="unit_id", op="=", value=7)])["total"] == 1
+    assert lq.parcel(7)["rows"][0]["values"]["mb2023"] == "0000001"          # the parcel tool shows the meshblock
+    assert "mb2023" not in lq.search(where=[dict(column="unit_id", op="=", value=7)])["rows"][0]["values"]
+
+
+def test_contains_is_for_text_columns_only():
+    """Free-service review 5 Dec: DuckDB reads 3.0 where the free Worker would read 3; contains on a number is refused."""
+    try: out = national_fixture(AREA_ROWS)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    lq = LandQuery(out, "public")
+    try: lq.search(where=[dict(column="area_m2", op="contains", value=".")]); assert False
+    except QueryError as e: assert "for text columns" in str(e)
+    assert lq.search(where=[dict(column="appellation", op="contains", value="lot 1")])["total"] == 1
+    assert "not advice" in lq.about()["caution"] and "github.com/sidnetski/land-query" in lq.about()["contact"]
+
+
 def test_area_files_from_another_build_of_the_index_are_refused():
     """Review 4 Dec: area files made from an older index were joined silently. areas.json now names its index build;
     another build stops the preparation, the same build passes, and the parcels the files lack are counted."""
