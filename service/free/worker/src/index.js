@@ -288,7 +288,10 @@ async function rpc(env, msg) {
     let out;
     try { out = await callTool(new Service(env, await meta(env)), params.name, params.arguments); if (out === null) return err(-32602, `unknown tool ${params.name}`); }
     catch (e) { out = e instanceof QueryError ? { error: e.message } : (console.error(e), { error: "the service could not answer this request: try again later" }); }
-    return ok({ content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: "error" in out && Object.keys(out).length === 1 });
+    // the answer serialised once and placed twice (text content and structuredContent): serialising a 100-row answer
+    // twice took a third of a request's CPU (measured 5 Dec)
+    const s = JSON.stringify(out), isError = "error" in out && Object.keys(out).length === 1;
+    return { raw: `{"jsonrpc":"2.0","id":${JSON.stringify(id ?? null)},"result":{"content":[{"type":"text","text":${JSON.stringify(s)}}],"structuredContent":${s},"isError":${isError}}}` };
   }
   return err(-32601, `method not found: ${method}`);
 }
@@ -353,5 +356,6 @@ async function handle(req, env) {
   try { body_ = JSON.parse(text); } catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }, { status: 400 }); }
   if (Array.isArray(body_)) return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "batches are not supported" } }, { status: 400 });
   const out = await rpc(env, body_);
-  return out === null ? new Response(null, { status: 202 }) : Response.json(out);
+  if (out === null) return new Response(null, { status: 202 });
+  return out.raw ? new Response(out.raw, { headers: { "content-type": "application/json" } }) : Response.json(out);
 }

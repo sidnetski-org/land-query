@@ -29,7 +29,7 @@ ID_FILES = 400
 NAME_FILES = 400
 ROOT_SIDE = 4_096_000   # the Hilbert square (2^20 cells of 4 m), from the data's south-west corner rounded down to 1 km
 GRID_M = 40_000         # the idx/ squares: a bbox (at most 20 km) touches at most 4; 20 km squares made 6,663 files
-MAX_READ = 1400         # parcels a request may read: 1,500 measured 8 ms of CPU on Cloudflare (10 ms allowed), 5 Dec
+MAX_READ = 1200         # parcels a request may read: 1,400 to 1,500 measured 3 to 10 ms of CPU on Cloudflare (10 ms allowed), 5 Dec
 MAX_CELL_BYTES = 1 << 20
 PARCEL_ROWS = 20        # the parcel tool's rows (landquery.py's parcel: limit=20)
 
