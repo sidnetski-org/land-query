@@ -21,7 +21,7 @@ Run (from service/):
                    [--where JSON] [--bbox XMIN,YMIN,XMAX,YMAX] [--offset N]
   writes OUT.csv and OUT.csv.txt (the sidecar); prints the counts. Audience: public rules always.
 """
-import csv, hashlib, io, json, math, os, sys
+import csv, hashlib, io, json, math, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import catalogue as cat
 from landquery import QueryError, PARCEL_ONLY, NOT_FILTERABLE, NOTE_ONLY, MAX_OFFSET, WIDE_COLUMNS, TERMS_URL, HAZARD_KEYS
@@ -73,8 +73,7 @@ CREDITS = {**{k: LINZ_CREDIT for k in ("parcels", "titles", "buildings", "addres
                                        "rivers", "localities", "nonprimary")},
            "elevation": LINZ_CREDIT + "; gaps filled from the 8 m DEM by Geographx (CC BY 4.0)",
            "districts": STATS_CREDIT, "meshblocks": STATS_CREDIT, "nzdep": NZDEP_CREDIT,
-           "zoning": "The councils named in each tile's zoning provenance, each under CC BY 4.0 as stated on its dataset",
-           "hazards": "The councils named in each tile's hazard provenance, each under CC BY 4.0 as stated on its dataset"}
+}
 
 
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
@@ -206,7 +205,20 @@ def sidecar(lq, head, cols, query, scope, total, offset, n, nxt, cap, blocks, te
         dates = sorted(_dates([bb.get(b) for b in blocks], set()))
         name = names.get(alias.get(k, k)) or s.get("dataset")
         lic = (s.get("licence") or "not recorded").lstrip("✅◐ ").rstrip(".")
-        if k in HAZARD_KEYS:   # each council (or DOC) source whose parcels lie in the rows' tiles, as prepare recorded
+        if k in ("zoning", "hazards"):   # each council whose layer covers the rows' tiles, with its own licence words
+            each = {}
+            for b in blocks:
+                for e in (bb.get(b) or []):
+                    if isinstance(e, dict) and e.get("source"): each.setdefault((e["source"], e.get("kind") or ""), e)
+            lic = "; ".join(f"{n}{' (' + kd + ')' if kd else ''}: {e.get('licence')}" for (n, kd), e in sorted(each.items())) or "no council's layer among these rows"
+            what = "district plan zones" if k == "zoning" else "hazard areas"
+            for (n, kd), e in sorted(each.items()):
+                l = str(e.get("licence") or "CC BY 4.0")
+                said = re.search(r'say: "([^"]+)"', l)   # a council that asks derived work to carry its own words (Taupō)
+                credits.append(f"Contains {what} from {n}{' (' + (e.get('plan') or e.get('label')) + ')' if (e.get('plan') or e.get('label')) else ''}, "
+                               f"licensed under {l.split(';')[0].strip()}" + (f'. {said.group(1)}' if said else "")
+                               + (", and is not the authoritative source" if said and "not the authoritative source" in l else ""))
+        elif k in HAZARD_KEYS:   # each council (or DOC) source whose parcels lie in the rows' tiles, as prepare recorded
             each = {e["source"]: e for b in blocks for e in (bb.get(b) or []) if isinstance(e, dict) and e.get("source")}
             lic = "; ".join(f"{n}: {e.get('licence')}" for n, e in sorted(each.items())) or "no source's parcels among these rows"
             credits += [e["credit"] for _, e in sorted(each.items()) if e.get("credit")]

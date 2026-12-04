@@ -1586,6 +1586,36 @@ def test_export_cells_never_start_a_spreadsheet_formula():
     assert ex._cell("") == "" and ex._cell(None) == ""
 
 
+def test_export_credits_each_council_whose_zoning_or_hazard_layer_covers_the_rows():
+    """Regression (chief-of-staff review 5 Dec): prepare kept no council in the zoning and hazard provenance (their tile
+    records are keyed by council), so an export credited "the councils named in each tile's provenance" and dropped
+    words a council asks for (Taupō). Each council is now credited once, with its licence and its own words."""
+    try: d = national_index_dir()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import contextlib, io, export as ex
+    from prepare_national import prepare
+    pv = json.load(open(os.path.join(d, "provenance.json")))
+    pv["tiles"][0]["zoning"] = {"Marlborough District": dict(url="https://example/z", plan="Marlborough Plan", licence="CC BY 4.0", fetched="2026-12-02T21:59:31+00:00")}
+    pv["tiles"][0]["hazards"] = {"Taupo District|flood": dict(district="Taupo District", kind="flood", label="Taupō District Plan: Flood Hazard Area",
+                                 urls=["https://example/h"], licence='CC BY 4.0; Taupō asks derived work to say: "This work is a derivative of the Taupō District Plan" and that it is not the authoritative source',
+                                 fetched="2026-12-02T22:00:54+00:00")}
+    json.dump(pv, open(os.path.join(d, "provenance.json"), "w"))
+    out = tempfile.mkdtemp()
+    with contextlib.redirect_stdout(io.StringIO()): prepare(d, out)
+    q = LandQuery(out, "public")
+    (z,) = q.prov["zoning"]["by_block"]["0_0"]
+    assert z["source"] == "Marlborough District" and z["plan"] == "Marlborough Plan" and z["url"] == "https://example/z", z
+    (h,) = q.prov["hazards"]["by_block"]["0_0"]
+    assert h["source"] == "Taupo District" and h["kind"] == "flood" and h["url"] == "https://example/h", h
+    cols = [c for c in ("zone_class", "flood_area") if c in q.all_columns and q.meta[c]["licence_cleared"]]
+    if len(cols) < 2: print("SKIPPED: zone_class/flood_area not served in this build"); return
+    side = ex.export(q, cols)["sidecar"]
+    credits = side.split("Credits (each once)")[1]
+    assert credits.count("Contains district plan zones from Marlborough District (Marlborough Plan), licensed under CC BY 4.0") == 1, credits
+    assert credits.count("This work is a derivative of the Taupō District Plan, and is not the authoritative source") == 1, credits
+    assert "each tile's" not in side and "docs/" not in side, side
+
+
 def test_the_export_writes_the_rows_and_a_sidecar_with_sources_credits_and_notices():
     try: out = ladder_fixture()
     except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
@@ -1606,7 +1636,10 @@ def test_the_export_writes_the_rows_and_a_sidecar_with_sources_credits_and_notic
     for k in ("parcels", "addresses", "districts", "localities", "meshblocks", "zoning", "hazards"): assert f"\n- {k}: " in s, k
     assert "\n- parcels: LINZ parcels. Licence: LINZ CC BY 4.0. Fetched: 2026-11-16." in s
     credits = s.split("Credits (each once)\n")[1].strip().splitlines()
-    assert len(credits) == len(set(credits)) == 4, credits                  # LINZ once for parcels, addresses, localities
+    # LINZ once for parcels, addresses, localities; Stats NZ once; no council's zoning or hazard layer covers this
+    # fixture's tile, so none is credited (each council is, by name, where one does: review 5 Dec, the test below)
+    assert len(credits) == len(set(credits)) == 2, credits
+    assert "no council's layer among these rows" in s and "each tile's" not in s
     assert sum(ex.LINZ_CREDIT in c for c in credits) == 1 and sum(ex.STATS_CREDIT in c for c in credits) == 1   # districts and meshblocks: once
     for c in r["csv"].split("\r\n")[0].split(","): assert f"\n- {c}: " in s   # every column described
     # a parcel-only column is never in a file, nor are the scope columns

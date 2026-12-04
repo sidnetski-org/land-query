@@ -326,6 +326,13 @@ def prepare(index_dir, out, areas_dir=None, batch=200_000, hazards=None):
                 s = sources.setdefault(k, dict(url=None, licence="LINZ, CC BY 4.0", by_block={}))
                 s["by_block"][key] = dict(features=v)
             if not isinstance(v, dict): continue
+            if k in ("zoning", "hazards") and v and all(isinstance(x, dict) for x in v.values()):
+                # keyed by council (hazards: "District|kind"): keep each council's source, so an export or answer can
+                # credit the councils its rows come from, with their own licence words (review 5 Dec: they were dropped)
+                s = sources.setdefault(k, dict(url=None, licence="CC BY 4.0, stated on each council's dataset", by_block={}))
+                s["by_block"][key] = [dict(source=x.get("district") or name.split("|")[0], **{f: x[f] for f in ("kind", "plan", "label", "licence", "fetched") if x.get(f)},
+                                           url=x.get("url") or (x.get("urls") or [None])[0]) for name, x in sorted(v.items())]
+                continue
             s = sources.setdefault(k, dict(url=v.get("url"), same_as=v.get("same_as"), licence=v.get("licence"), by_block={}))
             s["by_block"][key] = {f: v.get(f) for f in ("fetched", "features", "sha256", "file") if v.get(f) is not None}
     if areas_meta is not None:
