@@ -48,7 +48,7 @@ Standing priorities:
 Phase 2 — Greater Wellington:
 
 ## Later / ideas
-- T-138: Terms page for the site and the query service: information only, not advice, liability capped (nothing is sold yet, so nil), a contact address on the project's own domain; linked from the map, `GET /` and `about`. Needed before the first paying customer (T-136). Raised 5 Dec by the free-service review.
+- T-138: Terms page for the site and the query service: information only, not advice, liability capped (nothing is sold yet, so nil), a contact address on the project's own domain; linked from the map, `GET /` and `about`. Needed before the first paying customer (T-136). Raised 5 Dec by the free-service review. Done 5 Dec on a branch, not yet published: `site/terms.html` (information only, never advice; no warranty; liability capped at what was paid, nil; land, never people; credits point to Sources and SOURCES.md), linked from the map's footer, the services' `about` (`terms`) and `GET /` (the hosted service now has one, the same text as the free Worker's). The contact address is the placeholder `CONTACT_ADDRESS` until the owner gives one on the project's domain; `publish_full.sh` refuses to publish while it is there.
 - Wind exposure model that accounts for open sea and prevailing westerlies (the obstruction-and-height class failed against KCDC zones, T-37).
 - T-18, T-19: Statutory PDF parser test and accuracy gate (deferred with consents and plan text, D-12).
 - T-20: Sentinel-1/2 as labelled area context (not parcel facts).

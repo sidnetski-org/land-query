@@ -300,6 +300,29 @@ def test_publish_places_tsunami_parcels_again_after_a_zones_refetch_not_only_a_n
     touch(os.path.join(d, "zones.json"), 100); touch(idx, 300); assert rebuilds()   # a newer index
 
 
+def test_the_map_links_the_terms_of_use_and_the_build_and_publish_carry_them():
+    """T-138: the map's footer links terms.html; the page says information only, never advice, no warranty, liability
+    nil, and points to the credits; the build copies it beside index.html and the publish sends it to Pages, never
+    with the contact placeholder in it."""
+    import re
+    page = open(os.path.join(HERE, "map.html"), encoding="utf-8").read()
+    footer = page[page.index("<footer"):page.index("</footer>")]
+    assert '<a href="terms.html">Terms of use</a>' in footer
+    t = open(os.path.join(HERE, "terms.html"), encoding="utf-8").read()
+    text = re.sub(r"<[^>]+>", " ", t)
+    for words in ("information only", "never advice", "without warranty of any kind", "which is nil", "Nothing on the map or through the services is sold"):
+        assert words in text, words
+    assert 'href="./#sources"' in t and 'id="sources"' in page and "SOURCES.md" in t   # the credits it points to exist
+    assert "!" not in text                                                            # STYLE.md: no exclamation marks
+    assert "shutil.copy(os.path.join(here, \"terms.html\"), os.path.join(OUT, \"terms.html\"))" in open(os.path.join(HERE, "build_map.py")).read()
+    pub = open(os.path.join(HERE, "publish_full.sh")).read()
+    assert '"$OUT/site/terms.html" "$OUT/site/BUILD.txt" .' in pub and 'cp "$LQ/site/terms.html" "$OUT/site/terms.html"' in pub
+    assert pub.index("grep -q CONTACT_ADDRESS") < pub.index("PREV=$OUT.prev")       # checked before any build or deploy
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "service"))
+    import landquery
+    assert landquery.TERMS_URL.endswith("/terms.html") and "landquery.sidnetski.com" in pub   # the page's address on the site
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

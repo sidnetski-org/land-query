@@ -12,6 +12,7 @@ sources and columns in SOURCES.md, whatever COUNCIL is.
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "free"))   # server_text: GET /'s text
 from mcp.server.mcpserver import MCPServer
 from landquery import LandQuery, QueryError
 import catalogue as cat
@@ -113,6 +114,10 @@ class RateLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http": return await self.app(scope, receive, send)
         if scope.get("path") == "/health": return await self._send(send, 200, b"ok")
+        if scope.get("path") == "/" and scope.get("method") in ("GET", "HEAD"):   # what this is, the notice and the terms (T-138)
+            from server_text import HOME
+            return await self._send(send, 200, b"" if scope["method"] == "HEAD" else HOME.encode(),
+                                    content_type=b"text/plain; charset=utf-8")
         ip, t = self.client(scope), self.now()
         if ip in self.busy:
             return await self._send(send, 429, b"one request at a time from one address", [(b"retry-after", b"2")])
@@ -127,8 +132,8 @@ class RateLimit:
         finally: self.busy.discard(ip)
 
     @staticmethod
-    async def _send(send, status, body, headers=()):
-        await send(dict(type="http.response.start", status=status, headers=[(b"content-type", b"text/plain")] + list(headers)))
+    async def _send(send, status, body, headers=(), content_type=b"text/plain"):
+        await send(dict(type="http.response.start", status=status, headers=[(b"content-type", content_type)] + list(headers)))
         await send(dict(type="http.response.body", body=body))
 
 

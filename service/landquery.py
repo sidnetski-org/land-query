@@ -14,6 +14,9 @@ import duckdb
 import catalogue as cat
 from area_text import area_summary
 
+# the terms of use (T-138): information only, never advice; no warranty; liability nil (nothing is sold). The page is
+# site/terms.html, published with the map; `about` and GET / (server_text.HOME, the free Worker's HOME) link it
+TERMS_URL = "https://landquery.sidnetski.com/terms.html"
 MAX_ROWS = 500
 MAX_ROWS_ALL_COLUMNS = 100   # without a `columns` list, fewer rows: a full row is about 2.4 KB of JSON (T-52)
 MAX_CONDITIONS = 20
@@ -88,7 +91,7 @@ class LandQuery:
             licence_note=self.licence_note(),
             caution="Information only, not advice. Derived and modelled values are estimates from public data; check against "
                     "the sources (and with the council) before relying on them. Provided as is, without warranty of any kind.",
-            contact="https://github.com/sidnetski/land-query (issues)",
+            contact="https://github.com/sidnetski/land-query (issues)", terms=TERMS_URL,
             boundary=self.council.ABOUT["boundary"], empty_values=self.council.ABOUT["empty_values"],   # per council (twelfth review)
             provenance_available=bool(self.prov))
 

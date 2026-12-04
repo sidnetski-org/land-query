@@ -127,6 +127,35 @@ process.stdout.write(JSON.stringify(out));
     finally: shutil.rmtree(d, ignore_errors=True); shutil.rmtree(w, ignore_errors=True)
 
 
+def test_the_worker_links_the_terms_from_get_slash_and_about():
+    """T-138: GET / gives the same text as the hosted service's (server_text.HOME), with the terms of use; `about` is
+    meta.json's, which build_cells.py writes from landquery's about() (which carries `terms`)."""
+    import re
+    from server_text import HOME
+    src = open(os.path.join(HERE, "worker", "src", "index.js"), encoding="utf-8").read()
+    assert re.search(r"^const HOME = `(.*?)`;$", src, re.M | re.S).group(1) == HOME
+    assert landquery.TERMS_URL in HOME and "about = lq.about()" in open(os.path.join(HERE, "build_cells.py")).read()
+    if not node(): return
+    d = assets(); w = tempfile.mkdtemp()
+    meta = json.load(open(os.path.join(d, "meta.json"))); meta["about"]["terms"] = landquery.TERMS_URL
+    json.dump(meta, open(os.path.join(d, "meta.json"), "w"))
+    try:
+        open(os.path.join(w, "index.mjs"), "w", encoding="utf-8").write(src + "\nexport { Service };\n")
+        prog = f"""
+import worker, {{ Service }} from {json.dumps(os.path.join(w, "index.mjs"))};
+import {{ readFileSync }} from "node:fs";
+const r = await worker.fetch(new Request("https://lq.example/"), {{}});
+const svc = new Service({{}}, JSON.parse(readFileSync({json.dumps(d)} + "/meta.json", "utf8")));
+process.stdout.write(JSON.stringify({{ status: r.status, type: r.headers.get("content-type"), text: await r.text(), about: svc.about() }}));
+"""
+        r = subprocess.run(["node", "--input-type=module", "-e", prog], capture_output=True, text=True)
+        assert not r.returncode, r.stderr
+        out = json.loads(r.stdout)
+        assert out["status"] == 200 and out["type"].startswith("text/plain") and out["text"] == HOME
+        assert out["about"]["terms"] == landquery.TERMS_URL
+    finally: shutil.rmtree(d, ignore_errors=True); shutil.rmtree(w, ignore_errors=True)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)

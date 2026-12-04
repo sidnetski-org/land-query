@@ -3,7 +3,7 @@
 Usage: python3 site/build_map.py OUT_DIR. Reads the published results (`kapiti-results`, `porirua-results`, public-mode
 columns only, D-12) and the national index pilot (`national-pilot`), and writes:
 
-- index.html and map.js: the page (site/map.html, site/map.js);
+- index.html, map.js and terms.html: the page (site/map.html, site/map.js) and its terms of use (T-138);
 - data/meta.json: council figures, the level and piece index, the coastline and the field lists;
 - data/v/{measure}.bin.gz (gzipped): one measure for every parcel (uint16: its position on the colour scale, 0 for none),
   fetched only when chosen;
@@ -949,6 +949,7 @@ def main():
         tmp = state_file + ".tmp.npz"; np.savez(tmp, **STATE); os.replace(tmp, state_file)
     open(os.path.join(OUT, "index.html"), "w").write(page)
     shutil.copy(os.path.join(here, "map.js"), os.path.join(OUT, "map.js"))
+    shutil.copy(os.path.join(here, "terms.html"), os.path.join(OUT, "terms.html"))   # T-138, linked from the footer
     shutil.copy(os.path.join(here, "vendor", "earcut-2.2.4.min.js"), os.path.join(OUT, "earcut.min.js"))
     open(os.path.join(OUT, ".nojekyll"), "w").write("")
     size = sum(os.path.getsize(os.path.join(a, f)) for a, _, fs in os.walk(OUT) for f in fs)

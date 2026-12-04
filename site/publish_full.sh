@@ -4,7 +4,7 @@
 # 1. build (LQ_FULL with the national index; about 35 min), unless --no-build reuses the last build;
 # 2. the data (about 14,000 files) to Cloudflare Workers static assets (service/data-worker/deploy.sh);
 # 3. checks the data answers at its new address before the page points at it;
-# 4. the page (index.html, map.js, earcut.min.js, BUILD.txt; CNAME and .nojekyll kept) to the gh-pages branch of the
+# 4. the page (index.html, map.js, earcut.min.js, terms.html, BUILD.txt; CNAME and .nojekyll kept) to the gh-pages branch of the
 #    public repository, which GitHub Pages serves at landquery.sidnetski.com;
 # 5. waits until the live page names the new build.
 # Paths: LQ (this clone), LQ_NATIONAL (the national index folder), OUT (build folder), PAGES (gh-pages checkout).
@@ -22,6 +22,11 @@ SITE_URL=${SITE_URL:-https://landquery.sidnetski.com}
 exec 9>"$HOME/.local/state/claude/landquery-publish.lock"
 flock -n 9 || { echo "another map publish is running: not starting a second"; exit 1; }
 gh_auth=(-c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=\$(vault get 'github oauth sidnetski'); }; f")
+
+# the terms of use (T-138) go out with the page; never with their contact address still a placeholder
+if grep -q CONTACT_ADDRESS "$LQ/site/terms.html"; then
+  echo "site/terms.html still has the CONTACT_ADDRESS placeholder: put the contact address in, then publish"; exit 1
+fi
 
 PREV=$OUT.prev
 was_live=$(curl -sf "$SITE_URL/BUILD.txt?nocache=$RANDOM" | tr -d '[:space:]' || true)   # the build live before this publish
@@ -59,7 +64,7 @@ if [ "${1:-}" != --no-build ]; then
     python3 "$LQ/site/test_site.py" && python3 "$LQ/site/build_map.py" "$OUT/site" ) > "$OUT/build.log" 2>&1
 fi
 if [ "${1:-}" = --no-build ]; then   # the page code from this clone, stamped with its hash so browsers fetch it again
-  cp "$LQ/site/map.js" "$OUT/site/map.js"
+  cp "$LQ/site/map.js" "$OUT/site/map.js"; cp "$LQ/site/terms.html" "$OUT/site/terms.html"
   sed -i -E "s/map\.js\?v=[0-9a-zA-Z]+/map.js?v=$(sha256sum "$OUT/site/map.js" | cut -c1-12)/" "$OUT/site/index.html"
 fi
 build=$(cat "$OUT/site/BUILD.txt")
@@ -79,7 +84,7 @@ acao=$(curl -s --retry 5 --retry-all-errors --retry-delay 2 -D - -o /dev/null -H
 cd "$PAGES"
 git "${gh_auth[@]}" pull -q --ff-only origin gh-pages
 git rm -rq --ignore-unmatch data
-cp "$OUT/site/index.html" "$OUT/site/map.js" "$OUT/site/earcut.min.js" "$OUT/site/BUILD.txt" .
+cp "$OUT/site/index.html" "$OUT/site/map.js" "$OUT/site/earcut.min.js" "$OUT/site/terms.html" "$OUT/site/BUILD.txt" .
 [ -f CNAME ] && [ -f .nojekyll ] || { echo "CNAME or .nojekyll missing in the Pages checkout"; exit 1; }
 before_page=$(git rev-parse HEAD)
 git add -A

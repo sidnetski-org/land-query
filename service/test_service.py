@@ -901,6 +901,33 @@ def test_the_host_image_holds_every_pipeline_module_the_service_imports():
         for m in used: assert f"COPY pipeline/{m}.py /app/pipeline/{m}.py" in docker, f"{f} imports pipeline/{m}.py, not in the image"
 
 
+def test_about_and_get_slash_carry_the_terms_of_use():
+    """T-138: the query services link the terms of use from `about` and from GET / (the hosted service had no GET /)."""
+    import asyncio, importlib, landquery
+    assert landquery.TERMS_URL == "https://landquery.sidnetski.com/terms.html"
+    lq = LandQuery(fixture(), "public")
+    assert lq.about()["terms"] == landquery.TERMS_URL and "not advice" in lq.about()["caution"]
+    try: out = national_fixture()
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    assert LandQuery(out, "public").about()["terms"] == landquery.TERMS_URL
+    os.environ.update(LANDQ_RESULTS=out, LANDQ_RATE="60", LANDQ_ALLOWED_HOSTS="lq.example")
+    import server; importlib.reload(server)
+    app = server.http_app()
+    async def get(method="GET", path="/"):
+        sent = []
+        scope = dict(type="http", method=method, path=path, raw_path=path.encode(), query_string=b"", root_path="", scheme="http",
+                     http_version="1.1", client=("1.2.3.4", 5000), server=("lq.example", 80), headers=[(b"host", b"lq.example")])
+        async def receive(): return dict(type="http.request", body=b"", more_body=False)
+        async def send(m): sent.append(m)
+        await app(scope, receive, send)
+        start = next(m for m in sent if m["type"] == "http.response.start")
+        return start["status"], dict(start["headers"]), b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body").decode()
+    status, headers, text = asyncio.run(get())
+    assert status == 200 and headers[b"content-type"].startswith(b"text/plain") and landquery.TERMS_URL in text, (status, text)
+    assert "information only, not advice" in text and "without warranty" in text
+    assert asyncio.run(get("HEAD"))[:1] == (200,) and asyncio.run(get("HEAD"))[2] == ""
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"): f(); print("ok", name)
