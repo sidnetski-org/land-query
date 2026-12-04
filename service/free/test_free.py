@@ -3,7 +3,8 @@ test_free.py RESULTS_DIR URL [N]   (URL e.g. http://127.0.0.1:8799/mcp; the Work
 output for RESULTS_DIR). Checks N random parcels by id, N/4 appellations, N/4 small boxes with and without filters,
 the about and columns tools, refusals both services share (decile, meshblock code, odd ops and columns), the free
 service's own refusals, and the HTTP layer. Exit 1 on any difference, or when fewer than half the boxes could be
-compared (free-service review 5 Dec, finding 8)."""
+compared (free-service review 5 Dec, finding 8). The parcels and boxes are chosen by SEED (default 7) from the index
+alone (picked), so a rerun checks the same ones; how often boxes are too dense is build_cells.py's density_check."""
 import http.client, json, os, random, sys, urllib.error, urllib.parse, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -88,6 +89,13 @@ def norm(x):
     return f(json.loads(json.dumps(v_ := x, default=str)))
 
 
+def picked(lq, cols, k, seed, where="TRUE"):
+    """k rows of cols (SQL) from units, chosen by a hash of unit_id and seed: the same rows for the same index and
+    seed, whatever columns or row groups the file has (DuckDB's USING SAMPLE drew new rows on every run, so a rerun
+    after a change tested other boxes than the run before it)."""
+    return lq.db.execute(f"SELECT {cols} FROM units WHERE {where} ORDER BY hash(unit_id, {int(seed)}), unit_id LIMIT {int(k)}").fetchall()
+
+
 def py(lq, f, *a):
     try: return getattr(lq, f)(*a)
     except QueryError as e: return {"error": str(e)}
@@ -110,11 +118,12 @@ def main(results, url, n=200):
     same("about", lq.about(), call("about", {}))
     same("columns", lq.describe_columns(), call("columns", {}))
     same("columns zone", lq.describe_columns("zone"), call("columns", {"contains": "zone"}))
-    rnd = random.Random(int(os.environ.get("SEED", "7")))
-    ids = [r[0] for r in lq.db.execute("SELECT unit_id FROM units USING SAMPLE 2000 ROWS").fetchall()]
+    seed = int(os.environ.get("SEED", "7"))
+    rnd = random.Random(seed)
+    ids = [r[0] for r in picked(lq, "unit_id", 2000, seed)]
     for uid in rnd.sample(ids, n):
         same(f"parcel {uid}", py(lq, "parcel", uid), call("parcel", {"unit_id": uid}))
-    apps = [r[0] for r in lq.db.execute("SELECT appellation FROM units WHERE appellation IS NOT NULL USING SAMPLE 2000 ROWS").fetchall()]
+    apps = [r[0] for r in picked(lq, "appellation", 2000, seed, "appellation IS NOT NULL")]
     apps = rnd.sample(apps, n // 4) + ["Crown Land", "Otarāua B2E Block"]   # the second: CRC-32 of non-ASCII text
     if not py(lq, "parcel", None, "Otarāua B2E Block").get("total"): bad.append("no 'Otarāua B2E Block' parcel: pick another macron name")
     for a in apps:
@@ -126,7 +135,7 @@ def main(results, url, n=200):
         else: same(f"appellation {a}", p, w)
     same("parcel missing", py(lq, "parcel", 1), call("parcel", {"unit_id": 1}))
     same("parcel bad", py(lq, "parcel", 1.5), call("parcel", {"unit_id": 1.5}))
-    pts = lq.db.execute("SELECT (bbox_xmin + bbox_xmax) / 2, (bbox_ymin + bbox_ymax) / 2 FROM units USING SAMPLE 500 ROWS").fetchall()
+    pts = picked(lq, "(bbox_xmin + bbox_xmax) / 2, (bbox_ymin + bbox_ymax) / 2", 500, seed)
     num = [c for c in lq.columns if lq.db.execute(f'SELECT typeof("{c}") FROM units WHERE "{c}" IS NOT NULL LIMIT 1').fetchone() in (("DOUBLE",), ("BIGINT",), ("INTEGER",))]
     checked, ok_box = 0, None
     tried, refused = {50: 0, 200: 0, 500: 0}, {50: 0, 200: 0, 500: 0}
@@ -147,9 +156,8 @@ def main(results, url, n=200):
         checked += 1; ok_box = box
     print("refused as too dense for the free service: " + ", ".join(f"{2 * h} m boxes {refused[h]} of {tried[h]}" for h in tried))
     if checked < n // 4 or ok_box is None: bad.append(f"only {checked} of {n // 2} boxes compared")
-    # the read budget's design (sim/chunk_sim.py): small boxes nearly always answered; 1 km boxes in towns often not
-    for h, most in ((50, 0.02), (200, 0.30)):   # 400 m: 4-23% by sample, 3 seeds 5 Dec
-        if tried[h] and refused[h] > most * tried[h]: bad.append(f"{refused[h]} of {tried[h]} {2 * h} m boxes refused (over {most:.0%})")
+    # how often small boxes may be refused is build_cells.py's density_check (2,000 fixed boxes a size): on these ~21
+    # boxes a size, its 2% for 100 m failed on any one refusal, about one run in five at the design's 1% (5 Dec)
     # refusals both services share, in the last box both answered
     box = ok_box or [0, 0, 1, 1]
     for label, where, cols in [

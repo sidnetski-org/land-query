@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # deploy.sh RESULTS_DIR: build the free query service's files from a prepared national index (prepare_national.py
 # output) and deploy the Worker `landquery-mcp` on Sid's free Cloudflare account (no card). build_cells.py checks the
-# free plan's limits (under 19,500 files, none over 24 MiB, no cell over 1 MiB). Before deploying, a local copy is
+# free plan's limits (under 19,500 files, none over 24 MiB, no cell over 1 MiB) and the read budget (density_check: few
+# 100 m and 400 m boxes too dense, on 2,000 fixed boxes a size). Before deploying, a local copy is
 # compared with service/landquery.py (test_free.py); after deploying, the live one is, and a failed live check rolls
 # the Worker back. Any failure before that puts the previous files back in public/ (re-review 5 Dec).
 # Refuses unless LQ_FREE_DEPLOY=yes, and unless the service's code is committed (what ships is a reviewed commit).
