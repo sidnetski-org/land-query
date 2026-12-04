@@ -354,7 +354,9 @@ export default {
 
 async function handle(req, env) {
   const url = new URL(req.url);
-  if (url.pathname === "/health") return new Response("ok");
+  // the deploy's id (deploy.sh: wrangler deploy --var DEPLOY_ID:...), so deploy.sh waits for the new version to answer
+  // before its live check: on 5 Dec the old version still answered for minutes after deploying (31 false differences)
+  if (url.pathname === "/health") return new Response("ok", { headers: { "x-landquery-deploy": env.DEPLOY_ID || "none", "cache-control": "no-store" } });
   if (url.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) return new Response(HOME, { headers: { "content-type": "text/plain; charset=utf-8" } });
   if (url.pathname !== "/mcp") return new Response("land-query: MCP at /mcp\n", { status: 404 });
   if (req.method === "GET" && !(req.headers.get("accept") || "").includes("text/event-stream"))   // a browser: what this is
