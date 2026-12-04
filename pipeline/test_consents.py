@@ -54,7 +54,7 @@ def test_a_list_reads_into_the_schema_without_people():
     assert all(list(r) == C.COLUMNS for r in out)
     assert len(out) == 7 and problems["no_number"] == 1 and problems["rows"] == 8, problems
     flat = json.dumps(out) + json.dumps(loc)
-    for word in ("Person", "021", "555", "Description", "wood burner", "Alterations"):
+    for word in ("Person", "000 000", "Description", "wood burner", "Alterations"):
         assert word not in flat, word   # names, phones and the council's free text are not kept
     C.assert_no_personal(out)
 
@@ -120,14 +120,14 @@ def test_the_word_none_is_a_value_not_an_empty_cell():
 
 
 def test_contact_details_in_a_location_are_dropped():
-    assert C.clean_location("10 Example St call 021 555 0101") is None and C.clean_location("a@b.nz") is None
+    assert C.clean_location("10 Example St call 000 000 0101") is None and C.clean_location("a@b.nz") is None
     assert C.clean_location(" 10  Example St ") == "10 Example St" and C.clean_location(float("nan")) is None
 
 
 def test_the_privacy_check_catches_extra_columns_contacts_and_odd_values():
     good = matched()
     assert C.assert_no_personal(good)
-    for change in (dict(applicant="X"), dict(match_note="ring 021 555 0101"), dict(match_note="x@y.co.nz"),
+    for change in (dict(applicant="X"), dict(match_note="ring 000 000 0101"), dict(match_note="x@y.co.nz"),
                    dict(status="approved-ish"), dict(work_class="house")):
         bad = [dict(good[0], **change)] + good[1:]
         try: C.assert_no_personal(bad)
@@ -138,7 +138,7 @@ def test_the_privacy_check_catches_extra_columns_contacts_and_odd_values():
 def test_parcel_ids_that_look_like_phone_numbers_pass_the_privacy_check():
     r = dict(matched()[0], parcel_ids="6412345 0212345")
     assert C.assert_no_personal([r])
-    try: C.assert_no_personal([dict(r, parcel_ids="call 021 555 0101")])
+    try: C.assert_no_personal([dict(r, parcel_ids="call 000 000 0101")])
     except AssertionError: pass
     else: raise AssertionError("text in parcel_ids passed")
 
@@ -330,7 +330,7 @@ def test_the_command_line_runs_end_to_end_on_csv():
         assert C.main(["", "alert", p("store.csv"), p("areas.csv"), p("sub.json"), p("out.csv")]) == 0
         text = open(p("out.csv")).read()
         assert text.startswith("# Information only") and text.count("fixture:") == 7
-        assert "Person" not in text and "555" not in text and "parcel_id" not in text
+        assert "Person" not in text and "000 000" not in text and "parcel_id" not in text
 
 
 if __name__ == "__main__":

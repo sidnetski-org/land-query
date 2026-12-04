@@ -1,6 +1,6 @@
 Consent No,Type,Status,Description,Value,Lodged,Issued,CCC,Site Address,Legal Description,Easting,Northing,Applicant,Owner Phone
-bc 2026/0001,BC,Issued,New dwelling with attached garage,"$450,000",02/11/2026,20/11/2026,,10 Example St,Lot 1 DP 900001,,,A Person,021 555 0101
-BC 2026/0002,BC,Issued,Alterations to existing dwelling - internal,"85,000",03/11/2026,25/11/2026,,2/12 Example Street,,,,B Person,04 555 0102
+bc 2026/0001,BC,Issued,New dwelling with attached garage,"$450,000",02/11/2026,20/11/2026,,10 Example St,Lot 1 DP 900001,,,A Person,000 000 0101
+BC 2026/0002,BC,Issued,Alterations to existing dwelling - internal,"85,000",03/11/2026,25/11/2026,,2/12 Example Street,,,,B Person,00 000 0102
 BC 2026/0003,BC,Granted,Install wood burner,4500,2026-11-05,2026-11-27,,,Lot 3 DP 900001,,,C Person,
 RC 2026/0100,RC SUB,Lodged,Two lot subdivision,,10/11/2026,,,14 Example Road,Lot 4 DP 900001,,,D Person,
 RC 2026/0101,LUC,Granted,Construct 3 townhouses,"$1,200,000",01/10/2026,24/11/2026,,99 Nowhere Lane,,1000050,5000005,E Person,
