@@ -89,7 +89,7 @@ MEASURES = [
     ("tsunami_zone", "Tsunami evacuation zone (regions publishing zones openly; Red first to go, then Orange, Yellow; Christchurch has one Blue zone; a zone counts over 10% of the parcel, so Outside can still touch one)", "", "Hazards", "cat"),
     ("tsunami_zone_pct", "Share in a tsunami evacuation zone (regions publishing zones openly)", "%", "Hazards", "lin"),
     # T-134: the councils' liquefaction assessments where published openly (pipeline/liquefaction.py); screening only
-    ("liq_class", "Liquefaction vulnerability, council screening (councils publishing it openly; the class covering most of the parcel, over 10%; MBIE/MfE 2017 categories: Possible and Unlikely at Level A, grades Very low to High above it; not site-specific)", "", "Hazards", "cat"),
+    ("liq_class", "Liquefaction vulnerability, council screening (councils publishing it openly; the class covering most of the parcel, over 10%; MBIE/MfE 2017 categories: Possible and Unlikely at Level A (and Auckland's Level B), grades Very low to High above it, Undetermined where the council could not determine it; not site-specific)", "", "Hazards", "cat"),
     ("liq_pct", "Share of the parcel in its liquefaction class (councils publishing it openly)", "%", "Hazards", "lin"),
     # T-135: walking distance along OpenStreetMap paths and roads (never straight-line), cut at 10 km; ODbL, credited apart
     ("walk_school_m", "Walk to the nearest school (OpenStreetMap paths and roads)", "m", "Walking distance (OpenStreetMap)", "lin"),
@@ -102,12 +102,13 @@ MEASURES = [
 # measures drawn by category (scale "cat"): their values are one of these, stored as its place in the list (1, 2, ...)
 CATS = {"zone_class": ["residential", "rural", "business", "industrial", "open space", "special purpose", "infrastructure", "other"],
         "tsunami_zone": ["Red", "Orange", "Yellow", "Blue", "Outside"],
-        "liq_class": ["High", "Medium", "Possible", "Low", "Unlikely", "Very low", "Outside"]}
+        "liq_class": ["High", "Medium", "Possible", "Low", "Unlikely", "Very low", "Undetermined", "Outside"]}
 # colours of a category measure whose classes have colours of their own (the page's palette otherwise)
 CAT_PAL = {"tsunami_zone": ["#d7301f", "#f28e2b", "#f2d03b", "#3f78c4", "#9b97a8"],   # Outside a neutral slate, never a "safe" green
            # liquefaction: warm for the classes where damage is possible, pale blue-greys for Unlikely and Very low (never
-           # a "safe" green: council screening, not site-specific), Outside the same neutral slate as tsunami
-           "liq_class": ["#b2182b", "#ef6548", "#f28e2b", "#f2d03b", "#a6bddb", "#d0d1e6", "#9b97a8"]}
+           # a "safe" green: council screening, not site-specific), Undetermined a neutral warm grey (says nothing
+           # either way), Outside the same neutral slate as tsunami
+           "liq_class": ["#b2182b", "#ef6548", "#f28e2b", "#f2d03b", "#a6bddb", "#d0d1e6", "#c8c2b4", "#9b97a8"]}
 # the legend's key for parcels with no value, per category measure
 CAT_NONE = {"zone_class": "No zoning published openly", "tsunami_zone": "No tsunami zones published openly",
             "liq_class": "Not assessed, or no liquefaction assessment published openly"}

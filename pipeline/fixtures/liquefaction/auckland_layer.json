@@ -1,0 +1,67 @@
+{
+ "id": 0,
+ "name": "Liquefaction_Vulnerability_Calibrated_Assessment",
+ "type": "Feature Layer",
+ "geometryType": "esriGeometryPolygon",
+ "maxRecordCount": 2000,
+ "displayField": "Vulnerability",
+ "fields": [
+  {
+   "name": "OBJECTID",
+   "type": "esriFieldTypeOID",
+   "alias": "OBJECTID"
+  },
+  {
+   "name": "LiquefactionAssessmentLevel",
+   "type": "esriFieldTypeString",
+   "alias": "LiquefactionAssessmentLevel",
+   "length": 255
+  },
+  {
+   "name": "Vulnerability",
+   "type": "esriFieldTypeString",
+   "alias": "Vulnerability",
+   "length": 255
+  },
+  {
+   "name": "VulnerabilityDescription",
+   "type": "esriFieldTypeString",
+   "alias": "VulnerabilityDescription",
+   "length": 255
+  },
+  {
+   "name": "DataSource",
+   "type": "esriFieldTypeString",
+   "alias": "DataSource",
+   "length": 255
+  },
+  {
+   "name": "RecordStatus",
+   "type": "esriFieldTypeString",
+   "alias": "RecordStatus",
+   "length": 255
+  },
+  {
+   "name": "MaintenanceComment",
+   "type": "esriFieldTypeString",
+   "alias": "MaintenanceComment",
+   "length": 255
+  },
+  {
+   "name": "VALIDATIONSTATE",
+   "type": "esriFieldTypeString",
+   "alias": "VALIDATIONSTATE",
+   "length": 255
+  },
+  {
+   "name": "Shape__Area",
+   "type": "esriFieldTypeDouble",
+   "alias": "Shape__Area"
+  },
+  {
+   "name": "Shape__Length",
+   "type": "esriFieldTypeDouble",
+   "alias": "Shape__Length"
+  }
+ ]
+}

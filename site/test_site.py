@@ -68,6 +68,11 @@ def test_liquefaction_classes_join_the_national_rows_as_a_hazards_measure_in_the
     for c in pal:   # no green: green above both red and blue by a margin
         r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5)); assert not (g > r + 20 and g > b + 20), c
     assert pal[-1] == B.CAT_PAL["tsunami_zone"][-1]   # Outside: the same neutral slate as tsunami
+    # Undetermined (Auckland, T-134): its own key, last before Outside, a neutral grey of its own (neither a warm
+    # "damage possible" colour nor the blue-greys of Unlikely and Very low), named in the measure's label
+    u = B.CATS["liq_class"].index("Undetermined"); assert u == len(B.CATS["liq_class"]) - 2
+    r, g, b = (int(pal[u][i:i + 2], 16) for i in (1, 3, 5)); assert max(r, g, b) - min(r, g, b) <= 24 and r >= b, pal[u]
+    assert len(set(pal)) == len(pal) and "Undetermined" in m["liq_class"][0]
     assert "Not assessed" in B.CAT_NONE["liq_class"]
     src = open(os.path.join(HERE, "build_map.py")).read()
     assert "(LIQUEFACTION, LIQ_COLS)] if NATIONAL and f]" in src and "TSUNAMI_COLS + LIQ_COLS:" in src   # joined and checked
@@ -91,6 +96,7 @@ def test_the_map_page_credits_every_enabled_liquefaction_council():
     on = [s["credit"] for s in liquefaction.SOURCES if s["enabled"]]   # the same words in each parcel's note
     assert "Contains data from Tasman District Council, licensed under CC BY 4.0" in on
     assert "Contains data from Christchurch City Council, licensed under CC BY 4.0" in on
+    assert "Contains data from Auckland Council, licensed under CC BY 4.0" in on
     for credit in on: assert credit in sources and credit in footer, credit
 
 

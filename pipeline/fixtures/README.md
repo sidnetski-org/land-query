@@ -12,6 +12,15 @@
   5 Dec 2026), written without network access. The six 100 m squares are made up and lie in Pegasus Bay, off the coast,
   so they fall on no real parcel; Rept_Ref, Uncert and Notes are left empty rather than invented. Field lengths in the
   layer file are guesses.
+- `liquefaction/auckland_sample.geojson`, `liquefaction/auckland_layer.json`: hand-made in the shape of Auckland
+  Council's Liquefaction Vulnerability Calibrated Assessment layer (FeatureServer/0: fields OBJECTID,
+  LiquefactionAssessmentLevel, Vulnerability, VulnerabilityDescription, DataSource, RecordStatus, MaintenanceComment,
+  VALIDATIONSTATE, Shape__Area, Shape__Length; maxRecordCount 2000; one feature for each Vulnerability value, "Low",
+  "Very Low", "Possible", "Unlikely", "Undetermined", all Level "B" and RecordStatus "Current", as the chief of staff
+  read them on 5 Dec 2026), written without network access. The five 100 m squares are made up and are meant to lie in
+  the Hauraki Gulf, off the coast, so they fall on no real parcel; VulnerabilityDescription, DataSource,
+  MaintenanceComment and VALIDATIONSTATE are left empty rather than invented. Field types and lengths in the layer
+  file are guesses. Tests that need a polygon not "Current" change a copy in the test.
 - `zoning/waimakariri_zones.geojson`: hand-made in the shape of Waimakariri District Council's 2025 decisions zones
   layer (District_Plan_Decisions_Zones_2025/MapServer/11 "Zones": fields OBJECTID, NAME; the 24 NAME codes the chief
   of staff read on 5 Dec 2026, one feature each, plus one with an empty NAME), written without network access. The

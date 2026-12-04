@@ -51,14 +51,14 @@ def test_labels_of_the_vulnerability_grades_and_unknown_labels():
     assert [L.national_class(x) for x in ["High Liquefaction Vulnerability", "Medium", "low liquefaction vulnerability",
                                           "Very Low Liquefaction Susceptibility", "Liquefaction damage is unlikely "]] == \
         ["High", "Medium", "Low", "Very low", "Unlikely"]
-    for x in ["Undetermined", "Not assessed", "", None, "Lowland"]: assert L.national_class(x) is None, x
+    for x in ["Not assessed", "", None, "Lowland", "Possibly", "Undetermined area"]: assert L.national_class(x) is None, x
 
 
 def test_an_unknown_label_or_a_missing_field_makes_the_source_malformed():
     feats = json.load(open(os.path.join(FIX, "tasman_level_a_sample.geojson")))["features"]
-    bad = json.loads(json.dumps(feats)); bad[0]["properties"]["LiquefactionCategory"] = "Undetermined"
+    bad = json.loads(json.dumps(feats)); bad[0]["properties"]["LiquefactionCategory"] = "Not assessed"
     try: L.features_to_areas(bad, TASMAN); assert False
-    except RuntimeError as e: assert "Undetermined" in str(e)
+    except RuntimeError as e: assert "Not assessed" in str(e)
     try: L.features_to_areas(feats, dict(TASMAN, field="LIQ")); assert False
     except RuntimeError as e: assert "'LIQ' not in the layer" in str(e)
 
@@ -253,27 +253,28 @@ def test_build_writes_the_columns_note_credit_caveat_and_counts():
     assert not [f for f in os.listdir(d) if f.endswith(".tmp")]
 
 
-def test_auckland_is_registered_disabled_with_its_classes_mapped():
-    """Enabling Auckland (after the T-35 licence check) is one line: enabled=True."""
-    ak = next(s for s in L.SOURCES if s["council"] == "Auckland Council")
-    assert ak["enabled"] is False and ak["districts"] == ["Auckland"] and "FeatureServer" in ak["url"]
-    assert ak["credit"] == "Contains data from Auckland Council, licensed under CC BY 4.0"
-    assert all(L.national_class(f"{g} Liquefaction Vulnerability") == g.capitalize() for g in ["Very low", "Low", "Medium", "High"])
+def test_every_source_is_fetched_tasman_christchurch_and_auckland():
     assert TASMAN["enabled"] is True and TASMAN["credit"] == "Contains data from Tasman District Council, licensed under CC BY 4.0"
     d = tempfile.mkdtemp(); seen = []
     def read(s): seen.append(s["council"]); return fixture_areas()
     L.fetch(d, read=read, now="2026-12-05T02:00:00Z")
-    assert seen == ["Tasman District Council", "Christchurch City Council"]   # Auckland (off) is not read
+    assert seen == ["Tasman District Council", "Auckland Council", "Christchurch City Council"]
+    # a source still registered but off is not read
+    seen.clear(); L.fetch(tempfile.mkdtemp(), [TASMAN, dict(AK, enabled=False)], read=read, now="2026-12-05T02:00:00Z")
+    assert seen == ["Tasman District Council"]
 
 
-def test_the_register_has_tasman_cleared_with_its_credit_and_auckland_not_cleared():
+def test_the_register_has_every_council_cleared_with_its_credit():
     sys.path.insert(0, os.path.join(HERE, "..", "service")); import catalogue
-    src, _ = catalogue.load_national()
+    src, cols = catalogue.load_national()
     for k in ("liq_class", "liq_pct", "liq_note"):
         assert src[k]["licence_cleared"] and TASMAN["credit"] in src[k]["licence"], k
-        assert CCC["credit"] in src[k]["licence"], k
+        assert CCC["credit"] in src[k]["licence"] and AK["credit"] in src[k]["licence"], k
     assert "not a substitute for a geotechnical investigation" in src["liq_class"]["notes"] and "never \"Unlikely\"" in src["liq_class"]["notes"]
-    assert not src["liq_auckland"]["licence_cleared"] and "enabled=False" in src["liq_auckland"]["dataset"]
+    assert "Undetermined" in src["liq_class"]["notes"] and "RecordStatus" in src["liq_class"]["dataset"]
+    assert "liq_auckland" not in src   # the registered-but-off row is folded into the liquefaction row
+    meaning = next(m for pat, _, m in cols if pat.match("liq_class"))
+    assert "Undetermined" in meaning and AK["credit"] in next(m for pat, _, m in cols if pat.match("liq_note"))
 
 
 # ---- Christchurch: one layer of Level A, B and C areas, the level per polygon (hand-made fixture of its shape) ----
@@ -365,7 +366,7 @@ def test_fetch_and_build_keep_christchurchs_levels_beside_tasmans_fixed_level():
     import pandas as pd
     d = tempfile.mkdtemp()
     def read(s): return ccc_areas() if s is CCC else fixture_areas()
-    m = L.fetch(d, read=read, now="2026-12-05T02:00:00Z")
+    m = L.fetch(d, [TASMAN, CCC], read=read, now="2026-12-05T02:00:00Z")
     assert set(m) == {"Tasman District Council", "Christchurch City Council"}
     c = m["Christchurch City Council"]
     assert c["classes"] == {"High": 2, "Medium": 1, "Possible": 1, "Low": 1, "Unlikely": 1} and c["assessed"] == ["2019-11-14", "2019-11-14"]
@@ -389,6 +390,141 @@ def test_an_areas_file_from_before_per_polygon_levels_still_reads():
     a.drop(columns=["level"]).to_parquet(os.path.join(d, "areas.parquet"))
     prev, _ = L.previous(d)
     assert len(prev["A council"]) == 3 and all(len(x) == 3 for x in prev["A council"])
+
+
+# ---- Auckland: the calibrated (Level B) layer, short labels, Undetermined, only Current polygons (hand-made fixture) ----
+AK = next(s for s in L.SOURCES if s["council"] == "Auckland Council")
+AX, AY = 1775000, 5935000   # the fixture's made-up origin (fixtures/README.md)
+
+
+def ak_feats(): return json.load(open(os.path.join(FIX, "auckland_sample.geojson")))["features"]
+
+
+def ak_areas(feats=None): return L.features_to_areas(feats if feats is not None else ak_feats(), AK)
+
+
+def ak_meta():
+    got, _ = ak_areas()
+    return {AK["council"]: dict(AK, fetched="2026-12-05T02:00:00Z", areas=len(got), assessed=None)}
+
+
+def ak_place(parcels, districts=None):
+    areas = [(g, AK["council"], c, lb, lv) for c, lb, g, lv in ak_areas()[0]]
+    return L.parcel_classes(parcels, districts or ["Auckland"] * len(parcels), areas, ak_meta(), overlap)
+
+
+def ak_sq(dx, dy=0, w=100, h=100): return box(AX + dx, AY + dy, AX + dx + w, AY + dy + h)
+
+
+def test_auckland_is_enabled_with_its_layer_fields_licence_credit_and_district():
+    assert AK["enabled"] is True and AK["districts"] == ["Auckland"]
+    assert AK["url"].endswith("/Liquefaction_Vulnerability_Calibrated_Assessment/FeatureServer/0")
+    assert (AK["field"], AK["level_field"], AK.get("level"), AK["date_field"]) == ("Vulnerability", "LiquefactionAssessmentLevel", None, None)
+    assert AK["levels"]["B"] == "Level B (calibrated desktop) assessment" and set(AK["levels"]) == {"A", "B", "C"}
+    assert AK["licence"] == "CC BY 4.0 (Auckland Council)"
+    assert AK["credit"] == "Contains data from Auckland Council, licensed under CC BY 4.0"
+    layer = json.load(open(os.path.join(FIX, "auckland_layer.json")))
+    names = [f["name"] for f in layer["fields"]]
+    assert names == ["OBJECTID", "LiquefactionAssessmentLevel", "Vulnerability", "VulnerabilityDescription", "DataSource",
+                     "RecordStatus", "MaintenanceComment", "VALIDATIONSTATE", "Shape__Area", "Shape__Length"]
+    assert layer["geometryType"] == "esriGeometryPolygon" and AK["url"].endswith("/FeatureServer/" + str(layer["id"]))
+    assert {AK["field"], AK["level_field"], *AK["keep"]} <= set(names)
+    for f in ak_feats(): assert list(f["properties"]) == names
+
+
+def test_the_index_names_aucklands_district_auckland():
+    """The national index's territorial_authority for Auckland is "Auckland" (Stats NZ's name; the Pukekohe tile's
+    12,671 parcels were named so in the national review of 9 Nov), not "Auckland Council" or "Auckland City"."""
+    import pandas as pd
+    d = tempfile.mkdtemp(); idx = os.path.join(d, "index.parquet")
+    def read(s): return ak_areas()
+    L.fetch(d, [AK], read=read, now="2026-12-05T02:00:00Z")
+    pd.DataFrame(dict(parcel_id=[1, 2, 3], territorial_authority=["Auckland", "Auckland Council", "Auckland City"],
+                      geometry_wkb=[shapely.to_wkb(ak_sq(10, 10, 80, 80))] * 3)).to_parquet(idx)
+    df = L.build(idx, d)
+    assert list(df["parcel_id"]) == [1] and list(df["liq_class"]) == ["Low"]
+
+
+def test_aucklands_short_labels_map_to_the_same_classes_as_the_long_ones():
+    for short, long_ in [("Possible", "Liquefaction Damage is Possible"), ("Unlikely", "Liquefaction damage is unlikely")]:
+        assert L.national_class(short) == L.national_class(long_) == short
+    assert L.national_class("Very Low") == "Very low" and L.national_class("Low") == "Low"
+    assert L.national_class("Undetermined") == L.national_class(" undetermined ") == "Undetermined"
+    got, dates = ak_areas()
+    assert [(c, lb, lv) for c, lb, _, lv in got] == [
+        ("Low", "Low", "Level B (calibrated desktop) assessment"), ("Very low", "Very Low", "Level B (calibrated desktop) assessment"),
+        ("Possible", "Possible", "Level B (calibrated desktop) assessment"), ("Unlikely", "Unlikely", "Level B (calibrated desktop) assessment"),
+        ("Undetermined", "Undetermined", "Level B (calibrated desktop) assessment")]
+    assert dates == []   # the layer has no date field: the note says "date not stated"
+
+
+def test_undetermined_is_its_own_class_never_unlikely_or_outside_and_least_severe_in_a_tie():
+    assert L.ORDER[-1] == "Undetermined" and L.NONE != "Undetermined" and "Undetermined" not in L.SKIP
+    r = ak_place([ak_sq(410, 10, 80, 80)])[0]
+    assert r[:2] == ("Undetermined", 100.0) and r[2] == {"Undetermined": (100.0, ["Undetermined"], ["Level B (calibrated desktop) assessment"])}
+    # half Unlikely, half Undetermined: a tie goes to the class that says something
+    assert ak_place([ak_sq(350, 10, 100, 80)])[0][:2] == ("Unlikely", 50.0)
+    # 60% Undetermined, 40% Unlikely: Undetermined names the parcel (most of it), never Unlikely; the note gives both
+    (c, pct, detail), = ak_place([ak_sq(360, 0, 100, 100)])
+    assert (c, pct) == ("Undetermined", 60.0) and detail["Unlikely"][0] == 40.0
+    t = L.note_text(ak_meta()[AK["council"]], detail)
+    assert t.startswith("Auckland Council, Liquefaction Vulnerability Calibrated Assessment, Level B (calibrated desktop) assessment, date not stated")
+    assert t.index("Undetermined (60% of the parcel)") < t.index("Unlikely (40% of the parcel)")
+    assert "Contains data from Auckland Council, licensed under CC BY 4.0" in t and L.CAVEAT in t
+
+
+def test_only_current_polygons_are_taken_on_the_server_and_again_on_reading():
+    assert AK["keep"] == {"RecordStatus": ["Current"]}
+    assert L.where_clause(AK) == "RecordStatus IN ('Current')" and L.where_clause(TASMAN) == "1=1"
+    assert L.where_clause(dict(keep={"A": ["it's"]})) == "A IN ('it''s')"
+    feats = ak_feats(); feats[4]["properties"]["RecordStatus"] = "Retired"; feats[0]["properties"]["RecordStatus"] = None
+    got, _ = ak_areas(feats)
+    assert [lb for _, lb, _, _ in got] == ["Very Low", "Possible", "Unlikely"]   # a server ignoring the clause changes nothing
+    feats = ak_feats(); del feats[2]["properties"]["RecordStatus"]
+    try: ak_areas(feats); assert False
+    except RuntimeError as e: assert "'RecordStatus' not in the layer" in str(e)
+    # read_source sends the clause
+    import arcgis
+    sent = {}
+    old = arcgis._get, arcgis.query_all
+    arcgis._get = lambda url, params, timeout: {"geometryType": "esriGeometryPolygon"}
+    def query_all(url, params, page_size): sent.update(params, url=url); return ak_feats()
+    arcgis.query_all = query_all
+    try: got, _ = L.read_source(AK)
+    finally: arcgis._get, arcgis.query_all = old
+    assert sent["where"] == "RecordStatus IN ('Current')" and sent["url"] == AK["url"] and len(got) == 5
+
+
+def test_an_unknown_auckland_label_or_level_makes_the_source_malformed():
+    feats = ak_feats(); feats[0]["properties"]["Vulnerability"] = "Medium-High"
+    try: ak_areas(feats); assert False
+    except RuntimeError as e: assert "Medium-High" in str(e)
+    feats = ak_feats(); feats[0]["properties"]["LiquefactionAssessmentLevel"] = "D"
+    try: ak_areas(feats); assert False
+    except RuntimeError as e: assert "'D'" in str(e)
+
+
+def test_fetch_and_build_with_auckland_beside_tasman_and_christchurch_unchanged():
+    import pandas as pd
+    d = tempfile.mkdtemp()
+    def read(s): return ak_areas() if s is AK else ccc_areas() if s is CCC else fixture_areas()
+    m = L.fetch(d, read=read, now="2026-12-05T02:00:00Z")
+    a = m["Auckland Council"]
+    assert a["classes"] == {"Possible": 1, "Low": 1, "Unlikely": 1, "Very low": 1, "Undetermined": 1} and a["assessed"] is None
+    assert a["levels_found"] == {"Level B (calibrated desktop) assessment": 5} and a["keep"] == {"RecordStatus": ["Current"]}
+    assert m["Christchurch City Council"]["classes"] == {"High": 2, "Medium": 1, "Possible": 1, "Low": 1, "Unlikely": 1}
+    assert m["Tasman District Council"]["classes"] == {"Possible": 1, "Unlikely": 1, "Very low": 1}
+    idx = os.path.join(d, "index.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2, 3, 4], territorial_authority=["Christchurch City", "Tasman District", "Auckland", "Auckland"],
+                      geometry_wkb=[shapely.to_wkb(g) for g in [sq(310, 10, 80, 80), poly("Possible"), ak_sq(410, 10, 80, 80),
+                                                                ak_sq(5000, 0)]])).to_parquet(idx)
+    df = L.build(idx, d)
+    assert list(df["liq_class"].fillna("-")) == ["Low", "Possible", "Undetermined", "-"]   # off the layer: not assessed
+    assert "Level C (detailed area-wide) assessment, dated 2019-11-14" in df["liq_note"][0]
+    assert "Level A (basic desktop) assessment, dated 2021-11-28 to 2021-12-10" in df["liq_note"][1]
+    assert "Level B (calibrated desktop) assessment, date not stated" in df["liq_note"][2] and AK["credit"] in df["liq_note"][2]
+    b = json.load(open(os.path.join(d, "build.json")))["counts"]["Auckland Council"]
+    assert b["parcels"] == 2 and b["Undetermined"] == 1 and b["not_assessed"] == 1 and b["Unlikely"] == 0
 
 
 if __name__ == "__main__":

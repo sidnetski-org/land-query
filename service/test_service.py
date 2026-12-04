@@ -1026,6 +1026,34 @@ def test_tsunami_and_liquefaction_are_served_searchable_with_their_notes_sources
     assert "credits" not in LandQuery(national_fixture(), "public").about()
 
 
+def test_an_undetermined_liquefaction_class_is_served_searchable_and_never_unlikely():
+    """T-134, Auckland: "Undetermined" (the category could not be determined) is a class of its own, served and
+    searchable like the others, named in the column's meaning, and never matched by a search for Unlikely; the note
+    names the polygon's level and says the date is not stated."""
+    import contextlib, io
+    from shapely.geometry import box
+    try:
+        sys.path.insert(0, os.path.join(cat.ROOT, "pipeline"))
+        import liquefaction as L
+        from prepare_national import prepare
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    d = hazard_index_dir(); lq_dir, out = tempfile.mkdtemp(), tempfile.mkdtemp()
+    src = dict(LIQ_SOURCE, date_field=None, level=None, level_field="Lvl", levels={"B": "Level B (calibrated desktop) assessment"})
+    L.fetch(lq_dir, [src], read=lambda s: ([("Undetermined", "Undetermined", box(-10, -10, 30, 15), "Level B (calibrated desktop) assessment")], []),
+            now="2026-12-05T02:00:00Z")
+    with contextlib.redirect_stdout(io.StringIO()):
+        L.build(os.path.join(d, "index.parquet"), lq_dir); prepare(d, out, hazards=dict(liquefaction=lq_dir))
+    lq = LandQuery(out, "public")
+    v7 = lq.parcel(7)["rows"][0]["values"]
+    assert v7["liq_class"] == "Undetermined" and v7["liq_pct"] == 50.0
+    assert "Level B (calibrated desktop) assessment, date not stated" in v7["liq_note"] and "Undetermined (50% of the parcel)" in v7["liq_note"]
+    ids = lambda where: [r["unit_id"] for r in lq.search(bbox=[0, 0, 1000, 1000], where=where)["rows"]]
+    assert ids([dict(column="liq_class", op="=", value="Undetermined")]) == [7]
+    assert ids([dict(column="liq_class", op="in", value=["Unlikely", "Very low"])]) == []
+    m = lq.describe_columns()["liq_class"]["meaning"]
+    assert "Undetermined" in m and "neither Unlikely nor Outside" in m
+
+
 def test_hazard_files_are_taken_only_as_a_whole_set():
     """As the area files: all three files joined; none skipped with a warning only with --*-if-present; a set cut short
     (a fetch never built, a parcel file without its record) always stops."""

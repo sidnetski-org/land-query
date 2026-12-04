@@ -1,78 +1,68 @@
-# REPORT: Waimakariri District zoning from the council's own 2025 layer (T-133 step 4) (worker session, 5 Dec 2026)
+# REPORT: Auckland liquefaction enabled (T-134) (worker session, 5 Dec 2026)
 
-Branch `worker/20261205-0624`, on top of `5ac0124a`. Code, tests, register and board only. I had no network, so the
-real layer was not read; everything below rests on the chief of staff's reading of it (5 Dec). The brief also repeated
-the `hazards-prev` goal (national.yml). That is already on main (`hazards-prev` upload and download are in
-`.github/workflows/national.yml`), so I did nothing more on it. `build_map.py` is not touched.
+Branch `worker/20261205-0628`, on top of `148539a8`. Code, tests, fixture, register, map page and board. I had no
+network, so the real layer was not read; everything below rests on the chief of staff's reading of it and of the
+licence (5 Dec). The brief also repeated the `hazards-prev` goal (national.yml). That is already on main (upload and
+download of `hazards-prev` are in `.github/workflows/national.yml`), so I did nothing more on it.
 
 ## What changed
-1. **New source** in `pipeline/zoning.py` `SOURCES`: district `Waimakariri District` (the name the index's
-   `territorial_authority` uses; the same spelling is used in `test_liquefaction.py`), layer
-   `.../District_Plan_2025/District_Plan_Decisions_Zones_2025/MapServer/11`, field `NAME`, no filter, plan
-   "Waimakariri District Plan, decisions version (2025)", licence quoting the service's licence field.
-2. **Codes to names.** The row sets `codes=True`, which `fetch_all` already supported (it calls `expand`), so each
-   National Planning Standards code is published under its Standards name. All 24 codes:
-   | Code | Published as | `zone_class` | `zone_standard` |
-   |---|---|---|---|
-   | GRZ, MRZ, LLRZ | General Residential / Medium Density Residential / Large Lot Residential Zone | residential | same |
-   | SETZ | Settlement Zone | residential | same |
-   | GRUZ, RLZ | General Rural / Rural Lifestyle Zone | rural | same |
-   | LCZ, NCZ, TCZ, LFRZ, MUZ | Local Centre / Neighbourhood Centre / Town Centre / Large Format Retail / Mixed Use Zone | business | same |
-   | GIZ, LIZ, HIZ | General / Light / Heavy Industrial Zone | industrial | same |
-   | OSZ, NOSZ, SARZ | Open Space / Natural Open Space / Sport and Active Recreation Zone | open space | same |
-   | SPZ(HOS) | Special Purpose Zone (Hospital) | special purpose | Hospital Zone |
-   | SPZ(KN), SPZ(KR), SPZ(MCC), SPZ(PBKR), SPZ(PR), SPZ(RA) | Special Purpose Zone (KN) etc., code kept | special purpose | none |
-   - Only HOS is expanded, through a new `SPZ_CODES = {"HOS": "Hospital"}` in `expand`. **The other six keep their
-     codes** because the layer does not name them and I did not guess. From memory, and unverified, they may be Kāinga
-     Nohoanga (KN), Kaiapoi Regeneration (KR), Pines Beach and Kairaki Regeneration (PBKR), Pegasus Resort (PR),
-     Rangiora Airfield (RA) and a museum and conference centre (MCC). If someone confirms them from the plan's zone
-     chapter, adding them to `SPZ_CODES` is a one-line change. RA would then likely become an Airport Zone in
-     `zone_standard`.
-   - Apart from that, `expand` behaves as before ("SPZ(KN)" gives "Special Purpose Zone (KN)", and names that are
-     not codes are unchanged).
-3. **No double source.** Environment Canterbury's compiled layer (`ECAN`) is used only for Hurunui, Ashburton and
-   Waitaki, as before. Its comment now says that Christchurch and Waimakariri come from the councils' own layers, and
-   that a council's own layer wins. A new test fails if any district appears twice in `SOURCES`, or if ECAN is used for
-   Waimakariri. I also updated the old "Not used" note (the 2021 appeals layer covered 23.5% of parcels).
-4. **Register and board.** The SOURCES.md `zoning` row gains Waimakariri: the layer, the plan, the licence wording
-   and its caveat, the credit "Contains data from Waimakariri District Council, licensed under CC BY 4.0", how codes
-   are named, and the fact that ECan is not used for it. The TASKS.md T-133 entry now has Waimakariri done; Selwyn and
-   Waikato are left. `pipeline/fixtures/README.md` describes the fixture.
+1. **Auckland enabled** in `pipeline/liquefaction.py` `SOURCES`: `enabled=True`, `field="Vulnerability"`, no date
+   field, level per polygon from `LiquefactionAssessmentLevel` (`"A"`, `"B"`, `"C"` named as for Christchurch; any
+   other value fails the source, as an unknown label does). District `Auckland`: the index's `territorial_authority`
+   for Auckland (the national review of 9 Nov counted 12,671 Pukekohe-tile parcels as "Auckland"); a test builds an
+   index with "Auckland", "Auckland Council" and "Auckland City" and only "Auckland" is placed.
+2. **RecordStatus "Current" only, done both ways.** A new optional `keep={field: [values]}` on a source is sent as
+   the query's where clause (`where_clause()` gives `RecordStatus IN ('Current')`; sources without `keep` still send
+   `1=1`). `features_to_areas` also checks it on every feature, so a server that ignores the clause changes nothing,
+   and a layer without the field fails the source. Dropped polygons are not counted in `areas.json`.
+3. **Labels.** In `national_class`, the one-word labels "Possible" and "Unlikely" map to the same classes as "damage
+   is possible/unlikely". "Very Low" and "Low" already mapped. Only exact one-word matches count ("Possibly" is still
+   unknown).
+4. **"Undetermined" is a new class**, last in `ORDER` (least severe in a tie), so it is never Unlikely, Outside or
+   Water. A parcel mostly in Undetermined is "Undetermined"; a 50/50 tie with Unlikely goes to Unlikely. It is
+   searchable like the other classes, because `liq_class` is a plain string condition. Where it is known:
+   - the map: `CATS["liq_class"]` (it comes before Outside, and the test checks it still equals `ORDER + [NONE]`), a
+     neutral warm grey `#c8c2b4` in `CAT_PAL`, and the measure's label. That makes 8 classes, which is the most the
+     page's shader holds (`pal[8]`);
+   - the free Worker's meta and both services: these take the column meanings from SOURCES.md, which now names
+     Undetermined in the `liquefaction` register row and the `liq_class` column row.
+5. **Register (SOURCES.md).** Auckland is now part of the `liquefaction` row: the layer, fields, RecordStatus
+   filter, "date not stated", the licence wording and the chief of staff's check (the on-supply restriction covers
+   only third-party, sensitive or draft data), and the credit. The `liq_auckland` row (registered but off) is
+   removed. The column meanings of `liq_class` and `liq_note` gain Auckland and Undetermined. The comment above the
+   source in `liquefaction.py` now records the licence check and says that the T-35 zoning question stays open.
+6. **Map page** (`site/map.html`): the Sources row and the footer carry "Contains data from Auckland Council, licensed
+   under CC BY 4.0". `site/build_map.py` changed only in CATS, CAT_PAL and the liq_class label (point 4). The goal
+   needed that, but the earlier block in the brief said not to touch build_map.py: see Needs lead.
+7. **Fixture** `pipeline/fixtures/liquefaction/auckland_sample.geojson` and `auckland_layer.json` are hand-made with
+   the exact field names and the five Vulnerability values, all Level "B" and "Current". The squares are made up and
+   meant to sit in the Hauraki Gulf. The fields whose values were not read are left null. Described in
+   `pipeline/fixtures/README.md`.
+8. **Board**: T-134 in TASKS.md now says Auckland is enabled.
 
 ## How I checked it
-- `pipeline/test_zoning.py` (5 new tests) runs on a hand-made fixture, `pipeline/fixtures/zoning/waimakariri_zones.geojson`.
-  It has the layer's fields (OBJECTID, NAME), one 100 m square per code plus one with an empty NAME, made up and placed
-  off the coast in Pegasus Bay. With `arcgis.query_all` stood in, the tests cover:
-  - the row's URL, field, plan and licence;
-  - one source per district, and ECAN not used for Waimakariri;
-  - each code's published name, class and Standards zone (the table above);
-  - `fetch_all`: it asks for `NAME` only, writes 24 zones (the empty NAME is skipped), and records the plan, licence
-    and count in zoning.json;
-  - `zone_columns`: a Waimakariri parcel gets General Residential Zone at 100% with its plan, an SPZ(KN) parcel gets
-    special purpose with no Standards zone, and a Selwyn parcel under the same polygon gets nothing.
-- Suites, using the project venv: `pipeline/` (pytest), `service/test_service.py` and `site/test_site.py`: 220 passed (pipeline, 5 new), 59 passed (service) and 34 passed (site), none failed.
+- `pipeline/`: 227 passed. `test_liquefaction.py` gained 8 Auckland tests: config and fields against the fixture;
+  district name; short labels; Undetermined (own class, tie order, note); the RecordStatus filter (where clause sent by
+  `read_source` via a stand-in `arcgis`, the second filter on reading, missing field); unknown label or level; and
+  fetch+build with all three councils. The Tasman and Christchurch class counts and notes are unchanged. Existing tests
+  that used "Undetermined" as an example of an unknown label now use "Not assessed".
+- `service/test_service.py`: 60 passed, including a new end-to-end test: an Undetermined parcel goes through fetch,
+  build and prepare, is served, `= "Undetermined"` finds it, `in ["Unlikely", "Very low"]` does not, and the meaning
+  names it.
+- `site/test_site.py`: 34 passed (it checks the Undetermined key's position and neutral colour, and the Auckland
+  credit in the Sources section and footer). `service/free`: 16 passed.
 
 ## When this reaches the map
-- Zoning is fetched only in the **national build**: the GitHub Actions workflow `.github/workflows/national.yml`
-  ("bulk" job: `bulk.py` calls `zoning.fetch_all`), then `national_index.py` joins the zones to parcels in
-  `index.parquet`. That workflow is scheduled for 15:23 UTC on the 3rd of each month, so the next run is **3 Jan 2027**,
-  if the workflow is enabled. I could not check that here.
-- **A laptop publish does not pick it up before then.** `site/publish_full.sh` builds the map from the existing
-  `$LQ_NATIONAL/index.parquet`. It refetches tsunami and liquefaction on the laptop, but never zoning.
-- When the January index is published, the map page's zoning credit (`site/map.html`, "District plan zones: ...",
-  and "13 councils") needs updating for every council added in T-133: Tasman, Rotorua, Rangitīkei, Hurunui, Ashburton,
-  Waitaki and now Waimakariri. I left it alone so the page does not credit data it does not show yet.
+At the next liquefaction fetch on the laptop (`liquefaction.py fetch`) Auckland is read for the first time; the map
+picks it up at the next publish. If the field or a value differs from the reading of 5 Dec, Auckland alone fails
+(nothing to keep yet) and Tasman and Christchurch go on.
 
 ## Risks and open points
-- **Licence wording conflicts.** The service's licence field says CC BY 4.0 (the chief of staff's reading). The
-  earlier research note found that the layer page says "No formal licence is stated", and that the data is
-  "illustrative and indicative only". Both are recorded in SOURCES.md. The licence field is the stated licence, but if
-  the lead wants certainty, this belongs in the T-35 letter to councils.
-- **Coverage not measured.** The 2021 layer covered only 23.5% of parcels. The 2025 layer has GRUZ and RLZ, so it
-  should cover the rural district, but the share is only known after the January build (`zoning.json` count;
-  parcels per district in the index).
-- **Plan status.** I call it the "decisions version (2025)". The partially operative date is unverified.
+- The layer has not been read by code. With page size 100 it takes 12 pages for 1,172 polygons.
+- Undetermined coverage across Auckland is unknown. If it is large, many Auckland parcels will show "Undetermined",
+  which is correct but may look like a gap.
 
 ## Needs lead
-- Nothing outside the project was needed. Before 3 Jan, confirm that `national.yml` is enabled. After it, update the
-  map-page zoning credit (above) and check Waimakariri's zoned share.
+- **build_map.py**: the earlier (hazards-prev) block of the brief said not to touch it; this goal requires the map's
+  category list, so I changed only CATS, CAT_PAL and one label there. Please confirm that is fine.
+- Running the first fetch for Auckland and publishing the map (outside this session: network, deploy).
