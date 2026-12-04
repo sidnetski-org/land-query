@@ -14,9 +14,9 @@ from shapely.geometry import shape
 from shapely.strtree import STRtree
 
 # Environment Canterbury's combined layer of the Canterbury councils' zones (T-133), used only for councils whose plan
-# in force is the one it carries (checked 3 Dec 2026). Left out: Selwyn and Waimakariri (newer plans in force),
-# Timaru, Mackenzie and Kaikoura (unclear), Waimate (town zones only, 38% of its parcels, as with Waimakariri in Nov);
-# Christchurch comes from the city's own layer. Waitaki: policy areas are mixed in (Zone_Type 'POLICY AREA').
+# in force is the one it carries (checked 3 Dec 2026). Left out: Selwyn (newer plan in force), Timaru, Mackenzie and
+# Kaikoura (unclear), Waimate (town zones only, 38% of its parcels); Christchurch and Waimakariri come from the
+# councils' own layers (one source per district: the council's own wins over the compiled layer). Waitaki: policy areas are mixed in (Zone_Type 'POLICY AREA').
 ECAN = "https://services1.arcgis.com/RNxkQaMWQcgbiF98/arcgis/rest/services/Canterbury_Operational_District_Plan_Zones_(View)/FeatureServer/0"
 ECAN_LICENCE = "CC BY 4.0 (Environment Canterbury, Canterbury Operative District Plan Zones Overview, data.govt.nz; found 3 Dec 2026)"
 # district (as the national build names it in territorial_authority, without macrons), layer, zone field, plan and its status, licence as stated
@@ -65,10 +65,15 @@ SOURCES = [
     dict(district="Rangitikei District", url="https://services8.arcgis.com/rH83DoI7Xdq2nG28/arcgis/rest/services/EPLAN_zones_2024/FeatureServer/48",
          field="Zone", plan="Rangitīkei District Plan, ePlan zones (2024)",
          licence="CC BY 4.0 (Rangitīkei District Council; data.govt.nz rdc-eplan-zones, updated Dec 2026; found 3 Dec 2026, T-133)"),
+    # NAME holds the Planning Standards codes ("GRZ", "SPZ(KN)"): published under their Standards names (codes=True)
+    dict(district="Waimakariri District", url="https://gisservices.waimakariri.govt.nz/arcgis/rest/services/District_Plan_2025/District_Plan_Decisions_Zones_2025/MapServer/11",
+         field="NAME", codes=True, plan="Waimakariri District Plan, decisions version (2025)",
+         licence='CC BY 4.0 ("Licensed under Creative Commons Attribution 4.0 International by Waimakariri District Council.", '
+                 'the service\'s licence field, read 5 Dec 2026, T-133; the layer\'s description calls the data illustrative and indicative only)'),
 ]
 
-# Not used, and why (Nov 2026): Waimakariri's open layer ("Zones Query Layer") in its appeals version covers 23.5% of
-# the district's parcels, so it lacks most rural zones; Auckland's licence restricts copying and Wellington City's 2024
+# Not used, and why (Nov 2026): Waimakariri's older open layer ("Zones Query Layer", appeals version) covered 23.5% of
+# the district's parcels (replaced by its 2025 decisions layer above, 5 Dec); Auckland's licence restricts copying and Wellington City's 2024
 # zones carry no open licence (both wait for the councils, T-35); Whakatāne's open layer is from 2016 and its server did
 # not answer (19 Nov).
 
@@ -83,10 +88,19 @@ NPS_CODES = {"GRZ": "General Residential Zone", "MRZ": "Medium Density Residenti
              "MPZ": "Māori Purpose Zone", "FUZ": "Future Urban Zone"}
 
 
+# special purpose sub-zones named only where the code alone says which (Waimakariri's SPZ(KN), SPZ(KR), SPZ(MCC),
+# SPZ(PBKR), SPZ(PR) and SPZ(RA) keep their codes: their names are not in the layer, and none is guessed)
+SPZ_CODES = {"HOS": "Hospital"}
+
+
 def expand(code):
-    """'SPZ(KN)' -> 'Special Purpose Zone (KN)'; a name that is not a code is returned as it is."""
-    m = re.fullmatch(r"([A-Z]{2,6})(\s*\(.*\))?", (code or "").strip())
-    return (NPS_CODES[m.group(1)] + (" " + m.group(2).strip() if m.group(2) else "")) if m and m.group(1) in NPS_CODES else code
+    """'SPZ(KN)' -> 'Special Purpose Zone (KN)', 'SPZ(HOS)' -> 'Special Purpose Zone (Hospital)'; a name that is not a
+    code is returned as it is."""
+    m = re.fullmatch(r"([A-Z]{2,6})\s*(?:\((.*)\))?", (code or "").strip())
+    if not m or m.group(1) not in NPS_CODES: return code
+    sub = (m.group(2) or "").strip()
+    if m.group(1) == "SPZ": sub = SPZ_CODES.get(sub, sub)
+    return NPS_CODES[m.group(1)] + (f" ({sub})" if sub else "")
 
 
 
