@@ -386,18 +386,30 @@ function nzdepMeaning(d){ d = nzdepDecile(d); if(d == null) return null;
   return `Decile ${d} of 10 (1 least, 10 most deprived): this small area (SA1) ranked against all others in New Zealand; about a tenth of people live in areas of each decile. ${NZDEP_CAVEAT}`; }
 // the credit's web addresses as links (the text stays area_text.NZDEP_CREDIT's; long ones show their site only)
 function linkUrls(html){ return html.replace(/https:\/\/[^\s()<>"]+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u.length > 50 ? new URL(u).hostname.replace(/^www\./, '') : u.replace(/^https:\/\//, '').replace(/\/$/, '')}</a>`); }
-// the panel's Area group (dt/dd pairs as the measures'); empty for a parcel the area ladder has not placed
-function areaItems(r){ const d = nzdepDecile(r.nzdep_decile);
+// the panel's Area group (dt/dd pairs as the measures'); empty for a parcel the area ladder has not placed.
+// st (T-139, optional): meta.area_stats's file, {sa2: {SA2 name: [jobs line, new dwellings line]}, credits: [jobs,
+// dwellings]}, the lines and credits written by pipeline/area_stats.py (no wording of their own here); each source's
+// credit shown once, after the lines, only when its line is
+function areaItems(r, st){ const d = nzdepDecile(r.nzdep_decile);
   if(!r.sa2_name && !r.urban_rural_name && d == null) return '';
   let s = '<dt class="grp">Area</dt><dd></dd>';
   if(r.sa2_name) s += `<dt>Neighbourhood (Stats NZ SA2)</dt><dd>${esc(r.sa2_name)}</dd>`;
   if(r.urban_rural_name) s += `<dt>Town (Stats NZ urban or rural area)</dt><dd>${esc(r.urban_rural_name)}</dd>`;
   if(r.territorial_authority) s += `<dt>District</dt><dd>${esc(r.territorial_authority)}</dd>`;
   if(d != null) s += `<dt>Deprivation of the immediate area (NZDep2023, by SA1)</dt><dd>${d} of 10</dd><dd class="note">${esc(nzdepMeaning(d))}</dd>`;
-  return s + `<dd class="note">${linkUrls(esc(AREA_CREDIT))}</dd>`; }
+  const lines = (st && st.sa2 && r.sa2_name && Object.prototype.hasOwnProperty.call(st.sa2, r.sa2_name)) ? st.sa2[r.sa2_name] : [];
+  const credits = [];
+  ['Jobs in this neighbourhood (Stats NZ, by SA2)', 'New dwellings consented in this neighbourhood (Stats NZ, by SA2)'].forEach((label, i) => {
+    if(typeof lines[i] !== 'string' || !lines[i]) return;
+    s += `<dt>${label}</dt><dd>${esc(lines[i])}</dd>`;
+    if(st.credits && typeof st.credits[i] === 'string') credits.push(st.credits[i]); });
+  return s + [AREA_CREDIT, ...credits].map(c => `<dd class="note">${linkUrls(esc(c))}</dd>`).join(''); }
 // ---- end area
 
 const details = new Map();
+// the SA2 jobs and new dwellings lines (T-139), one file fetched on the first parcel opened; none if it fails
+let areaStatsP = null;
+const areaStats = () => areaStatsP || (areaStatsP = fetch(DATA + meta.area_stats + V).then(r => r.ok ? r.json() : null).catch(() => null));
 async function select(hit){ selected = hit; draw(); const det = $('detail');
   if(!hit){ det.className = 'empty'; det.textContent = 'Select a parcel on the plan, or search for a legal description or address.'; return; }
   // a large city square's panel data is split by parcel id (meta.detail_parts): file key~(id % parts)
@@ -409,7 +421,8 @@ async function select(hit){ selected = hit; draw(); const det = $('detail');
   const val = (c, x) => typeof x === 'string' ? x : c.key === 'ww_pipe_year' ? String(x) + ([1979, 1980].includes(x) ? ' (KCDC records many pipes with this year; it may be a placeholder)' : '') : unitFmt(x, c.unit);
   // the area first: SA2, town, district and the NZDep decile with what it means (panel only; the decile is not a measure
   // on the map, review finding 7)
-  let items = areaItems(r), grp = '';
+  const st = meta.area_stats ? await areaStats() : null; if(selected !== hit) return;
+  let items = areaItems(r, st), grp = '';
   for(const c of meta.colours){ const x = r[c.key]; if(x == null) continue;
     if(c.group !== grp){ grp = c.group; const gn = groupNote(grp); items += `<dt class="grp">${esc(grp)}</dt>` + (gn ? `<dd class="note">${esc(gn)}</dd>` : '<dd></dd>'); }
     items += `<dt>${esc(c.label)}</dt><dd>${esc(val(c, x))}</dd>`;
