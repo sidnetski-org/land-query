@@ -10,7 +10,8 @@ COLS = ["unit_id", "appellation", "block_id", "geometry_source", "territorial_au
        ["bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax"]
 ROWS = [[7, "Lot 1 DP 1", "0_0", None, "Testdale District", "0000001", "100100", "Testvale North", "Testtown", 9, 0, 0, 20, 30],
         [8, "Lot 2 DP 1", "0_0", None, "Testdale District", None, None, None, None, None, 500, 500, 540, 540],
-        [9, "Lot 3 DP 1", "0_0", None, None, "0000002", "100200", "Elsewhere", None, None, 600, 600, 610, 610]]
+        [9, "Lot 3 DP 1", "0_0", None, None, "0000002", "100200", "Elsewhere", None, None, 600, 600, 610, 610],
+        [10, "Lot 4 DP 1", "0_0", None, None, "0000003", "100300", "Oddvale", None, 12, 700, 700, 710, 710]]   # no such decile
 
 
 def assets(with_area=True):
@@ -62,8 +63,8 @@ def test_the_worker_parcel_answer_carries_the_same_area_summary_as_landquery():
     if not node(): return
     d = assets()
     try:
-        p7, p8, p9 = worker_parcels(d, [7, 8, 9])
-        for p in (p7, p8, p9):
+        p7, p8, p9, p10 = worker_parcels(d, [7, 8, 9, 10])
+        for p in (p7, p8, p9, p10):
             row = p["rows"][0]
             want = area_text.area_summary(row["values"])
             assert row.get("area") == want, (row.get("area"), want)
@@ -73,6 +74,8 @@ def test_the_worker_parcel_answer_carries_the_same_area_summary_as_landquery():
         assert {"meshblocks", "nzdep"} <= set(p7["sources"]) and p7["sources"]["meshblocks"]["by_block"]["0_0"] == {"sha256": "mbsha"}
         assert "area" not in p8["rows"][0]                                 # not placed by the area ladder
         assert p9["rows"][0]["area"]["sources"] == ["meshblocks"] and p9["rows"][0]["area"]["nzdep_meaning"] is None
+        # a decile outside 1 to 10 is no decile, in both (review finding 15: the Worker used to pass 12 on)
+        assert p10["rows"][0]["area"]["nzdep_decile"] is None and p10["rows"][0]["area"]["sources"] == ["meshblocks"]
         # only some columns asked for: the summary from those (as landquery.py)
         (q,) = worker_parcels(d, [7], ["nzdep_decile"])
         assert q["rows"][0]["area"] == area_text.area_summary(q["rows"][0]["values"]) and q["rows"][0]["area"]["sa2"] is None

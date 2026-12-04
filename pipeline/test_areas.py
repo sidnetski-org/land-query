@@ -33,6 +33,29 @@ def test_points_are_placed_inside_on_an_edge_stably_and_nearest_within_a_kilomet
     assert list(how) == ["inside", "inside", "inside", "nearest", None]
 
 
+def test_an_edge_point_takes_the_lower_meshblock_code_whatever_the_file_order():
+    """Review finding 13: ties went to the lowest file index, so a re-fetch in another order could move a parcel."""
+    ix = index().iloc[[1]]                                     # (10, 5): on the edge of meshblocks 0000 and 0001
+    for m in (mbs(), mbs().iloc[::-1].reset_index(drop=True)):
+        assert A.parcel_areas(ix, m)["mb2023"].tolist() == ["0000"]
+
+
+def test_area_files_from_a_build_cut_short_are_caught():
+    """Review finding 16: areas.json names each parquet file's sha256; a parquet file it does not describe is refused."""
+    import json
+    with tempfile.TemporaryDirectory() as d:
+        ix = os.path.join(d, "ix"); mbd = os.path.join(d, "mb"); out = os.path.join(d, "out")
+        os.makedirs(ix); os.makedirs(mbd)
+        index().to_parquet(os.path.join(ix, "index.parquet"))
+        mbs().to_parquet(os.path.join(mbd, "meshblocks.parquet")); json.dump(dict(count=4), open(os.path.join(mbd, "meshblocks.json"), "w"))
+        A.build(os.path.join(ix, "index.parquet"), mbd, "-", out)
+        meta = json.load(open(os.path.join(out, "areas.json")))
+        assert A.check_files(out, meta) is None
+        pd.read_parquet(os.path.join(out, "parcel_areas.parquet")).head(2).to_parquet(os.path.join(out, "parcel_areas.parquet"))
+        assert "parcel_areas.parquet is not the file areas.json describes" in A.check_files(out, meta)
+        assert A.check_files(out, {k: v for k, v in meta.items() if k != "files"}) is None   # older areas.json: passes
+
+
 def test_nzdep_columns_are_found_by_name_and_leading_zeros_do_not_matter():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "n.csv")
@@ -56,7 +79,7 @@ def test_ladder_rows_and_rollups():
     assert list(pa.nzdep_decile[:4]) == [2, 2, 9, 2] and pd.isna(pa.nzdep_decile[4])
     af = A.area_figures(index(), pa)
     nzrow = af[af.level == "nz"].iloc[0]
-    assert nzrow.parcels == 4 and nzrow.land_m2 == 1000 and nzrow["name"] == "New Zealand"   # unplaced left out
+    assert nzrow.parcels == 4 and nzrow.parcel_m2 == 1000 and nzrow["name"] == "New Zealand"   # unplaced left out
     assert nzrow.nzdep_1_3_pct == 75.0 and nzrow.nzdep_8_10_pct == 25.0
     s = af[(af.level == "sa2") & (af.code == "9001")].iloc[0]
     assert s.parcels == 3 and s["name"] == "Suburb 9001" and s.suburb == "Aville" and s.addresses == 1

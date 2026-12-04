@@ -166,9 +166,14 @@ class Service {
 }
 
 // service/area_text.py's area_summary, with its wording from meta.json (build_cells.py)
+// a decile is a whole number 1 to 10, else none, as area_text.nzdep_decile and map.js nzdepDecile (review finding 15)
+function nzdepDecile(d) {
+  if (d == null || typeof d === "boolean" || (typeof d === "string" && !d.trim()) || !Number.isFinite(Number(d))) return null;
+  d = Math.trunc(Number(d)); return d >= 1 && d <= 10 ? d : null;
+}
 function areaSummary(v, A) {
-  if (!A || !["sa2_name", "urban_rural_name", "nzdep_decile"].some(c => v[c] != null)) return null;
-  const d = v.nzdep_decile ?? null;
+  const d = nzdepDecile(v.nzdep_decile);
+  if (!A || (v.sa2_name == null && v.urban_rural_name == null && d == null)) return null;
   return { sa2: v.sa2_name ?? null, town: v.urban_rural_name ?? null, district: v.territorial_authority ?? null,
     nzdep_decile: d, nzdep_meaning: d == null ? null : (A.meanings[String(d)] ?? null),
     sources: d == null ? ["meshblocks"] : ["meshblocks", "nzdep"], licence: A.licence, credit: A.credit };

@@ -18,7 +18,7 @@ Usage:
       Writes OUT_DIR/parcel_areas.parquet (one row per parcel), OUT_DIR/area_figures.parquet (one row per area at
       each level) and OUT_DIR/areas.json (sources, counts, how parcels were placed).
 """
-import json, os, re, sys
+import hashlib, json, os, re, sys
 from collections import Counter
 import numpy as np, pandas as pd
 import shapely
@@ -48,7 +48,6 @@ LEVELS = [("meshblock", "mb2023", None), ("sa1", "sa1_2023", None), ("sa2", "sa2
 
 def meshblocks(geojson, out):
     """The Datafinder GeoJSON -> meshblocks.parquet (MB_FIELDS + wkb) and meshblocks.json (provenance)."""
-    import hashlib
     feats = json.load(open(geojson))["features"]
     rows = []
     for f in feats:
@@ -119,6 +118,9 @@ def parcel_areas(index, mb, nzdep=None):
     (review, 4 Dec), and the query service refuses such area files anyway."""
     dup = index["parcel_id"][index["parcel_id"].duplicated()]
     if len(dup): raise RuntimeError(f"index: {len(dup)} parcel ids appear more than once, for example {dup.unique()[:5].tolist()}")
+    # a point on a shared edge takes the lowest index: order by code first, so the answer does not depend on the order
+    # the meshblock file was fetched in (T-132 review finding 13)
+    mb = mb.sort_values("mb2023", kind="stable").reset_index(drop=True)
     geoms = shapely.from_wkb(mb["wkb"].values)
     k, how = place(index["rep_x"].values, index["rep_y"].values, geoms)
     cols = [c for c, _ in MB_FIELDS]
@@ -162,7 +164,7 @@ def area_figures(index, pa):
         sub = df[df[key].notna()]
         g = sub.groupby(key, sort=True)
         f = pd.DataFrame(dict(
-            parcels=g.size(), land_m2=g.area_m2.sum(), median_parcel_m2=g.area_m2.median(),
+            parcels=g.size(), parcel_m2=g.area_m2.sum(), median_parcel_m2=g.area_m2.median(),
             buildings=g.building_count.sum(min_count=1), building_m2=g.building_m2.sum(min_count=1),
             addresses=g.address_count.sum(), addressed_parcels=g._addressed.sum()))
         f["suburb"] = _modes(sub, key, "suburb_locality"); f["town"] = _modes(sub, key, "town_city")
@@ -182,6 +184,27 @@ def area_figures(index, pa):
     return res
 
 
+AREA_FILES = ("area_figures.parquet", "parcel_areas.parquet")
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""): h.update(b)
+    return h.hexdigest()
+
+
+def check_files(areas_dir, meta):
+    """None if areas.json describes the parquet files beside it, else why not. The files and areas.json are each
+    written whole but not as a set, so a run cut short can leave new parquet files beside an old areas.json (T-132
+    review finding 16): areas.json names each file's sha256. Older areas.json files name none and pass."""
+    for n, want in (meta.get("files") or {}).items():
+        f = os.path.join(areas_dir, n)
+        if os.path.exists(f) and file_sha256(f) != want:
+            return f"{f} is not the file areas.json describes (a build cut short?): rebuild the area files (pipeline/areas.py)"
+    return None
+
+
 def build(index_path, mb_dir, nzdep_path, out):
     index = pd.read_parquet(index_path, columns=["parcel_id", "rep_x", "rep_y", "area_m2", "building_count",
                                                  "building_m2", "address_count", "suburb_locality", "town_city"])
@@ -196,7 +219,7 @@ def build(index_path, mb_dir, nzdep_path, out):
     for df, name in ((af, "area_figures.parquet"), (pa, "parcel_areas.parquet")):   # whole files only: a cut-short write
         tmp = os.path.join(out, name + ".tmp")                                         # never looks newer than the index
         df.to_parquet(tmp, index=False); os.replace(tmp, os.path.join(out, name))
-    meta = dict(task="T-132", index=os.path.abspath(index_path), index_built=iprov.get("built"),
+    meta = dict(task="T-132", files={n: file_sha256(os.path.join(out, n)) for n in AREA_FILES}, index=os.path.abspath(index_path), index_built=iprov.get("built"),
                 index_commit=iprov.get("commit"), parcels=len(pa),
                 placed=Counter(x for x in pa.placed_by.dropna()), unplaced=int(pa.placed_by.isna().sum()),
                 meshblocks=json.load(open(os.path.join(mb_dir, "meshblocks.json"))),
