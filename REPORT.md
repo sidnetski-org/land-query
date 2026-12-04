@@ -1,189 +1,167 @@
-# REPORT: jobs and industry by area, and new dwellings consented, on the area ladder (T-139, T-132) (worker session, 5 Dec 2026)
+# REPORT: DOC tracks per parcel (T-139, the tracks half of "conservation land and tracks") (worker session, 5 Dec 2026)
 
-Branch `worker/20261205-0759`. The goal: T-139's "jobs and industry by area", plus new dwellings consented by area, on
-the area ladder. Show them where area figures already show, with source, period and credit once per source.
+Branch `worker/20261205-0919`. The goal: add DOC tracks beside the live conservation land layer, built the same way:
+- a monthly fetch with keep_last;
+- a join file;
+- a short map note and a group note;
+- the query services, check_live and publish fingerprints;
+- tests.
 
-No network was used. Nothing was fetched, published, deployed or installed. The two Stats NZ files were read from
-`/home/worker/data/` only.
-
-## What the files are (read from the metadata and the data)
-**Business demography** (`geographic-units-by-industry-and-statistical-area-2000-2026-...-february-2026.csv`, 7.3M rows):
-- **Vintage.** The metadata's area list has exactly the **2,395 SA2 2023 codes**. That includes 363700, which the 2026
-  boundaries split into 363701 and 363702. So the A codes are SA2 2023, the ladder's own. The names match too, apart
-  from macrons.
-- **Area codes.** A = SA2, T = district (`T076` Auckland, `T999` outside), R = region, `RTotal` = NZ, and C = Auckland
-  local boards (not used: the ladder has no local boards).
-- **Reference month.** February of each year, 2000 to 2026. Employees are "a head-count of all salary and wage earners
-  for the February reference month".
-- **Rounding.** The metadata says only "randomly rounded". The figures show: business units in multiples of 3;
-  employees in multiples of 3 below 20, then 5, then 10 or more. The latest year is provisional.
-- **Suppression.** None in this file: every cell is a whole number. If a later release has a symbol, the code reads it
-  as suppressed (see below).
-- **Coverage.** 2,296 SA2s are listed for 2026. The other 99 have no 2026 row: 49 are never listed, and 50 only in
-  earlier years. They are inlets, inland water, oceanic areas, islands and forest parks. They get no figure, never an
-  assumed 0.
-- **Cross-check.** The SA2 totals sum to 2,445,691 employees, against Stats NZ's own NZ total of 2,446,100.
-
-**New dwellings consented by 2023 SA2** (`New dwellings consented by 2023 statistical area 2 (Monthly).csv`):
-- April 1990 to October 2026, with every one of the 2,395 SA2s in every month.
-- Not rounded: the total equals the sum of its four kinds in every one of the 1,051,405 rows.
-- The 2026-boundary file is not used. Its code 363701 is not in the ladder, so passing it by mistake stops the build.
+No network was used. Nothing was fetched, published, deployed or installed. The layer was read only from the chief of
+staff's copy, `/home/worker/data/tracks-2026-12-05.geojson`. The conservation land columns are unchanged.
 
 ## What was built
-### `pipeline/area_stats.py` (new; tests in `pipeline/test_area_stats.py`)
-**`fetch SOURCE OUT_DIR`:**
-- SOURCE is the release's zip URL, passed by hand each release. Only https addresses on stats.govt.nz are accepted,
-  and there is no scraping of the listing page. SOURCE can also be a local .zip or .csv.
-- It writes the file and `<file>.json`: the source, sha256, size, fetch time and the zip's members.
-- If a file of the same name already exists with other contents, it stops: a release is fetched once.
+**`pipeline/tracks.py`** (new; 21 tests in `pipeline/test_tracks.py`; a real 10 km fixture at Punakaiki, 13 tracks of
+six types, in `pipeline/fixtures/tracks/`). It has its own folder, join file and `build.json`. `prepare_national.py`
+and the map read a fixed `build.json` beside each join file, and a separate folder means a bad tracks read can never
+hold back conservation land.
 
-**`build MB_DIR BUSINESS DWELLINGS OUT_DIR`:**
-- MB_DIR is the ladder's `meshblocks.parquet`, used for the SA2 list and SA2 to SA3, district and region. It needs
-  **no parcel index**, so it is rebuilt once per Stats NZ release, not per index.
-- BUSINESS and DWELLINGS can be the zips as fetched. From the dwellings zip, the 2023-boundary CSV is picked, and
-  members are extracted by base name only.
-- It writes `area_stats.parquet` into the ladder's out folder, beside `area_figures.parquet`, with the same
-  `level, code, name` keys (a test checks every row joins). It also writes `area_stats.json`: sources, sha256 of the
-  inputs and the parquet, periods, counts, the cross-check above, and the credits.
+**`fetch OUT`** reads DOC_Tracks_Open_Data FeatureServer/0 (outSR 2193, maxAllowableOffset 1) into `tracks.parquet`
+and `tracks.json`. Last month's is kept, marked stale with "as of", when the read:
+- fails;
+- is not a polyline layer;
+- has an item record whose `licenseInfo` no longer says "Creative Commons Attribution 4.0 International" (the licence
+  is checked in the item, not the layer description);
+- has an item titled "deprecated";
+- reads empty;
+- has an unknown SubObjectType, SubObjectTypeKey or ObjectType, a missing field, or a non-line shape;
+- shrinks under half by count or by total length.
 
-**Per area (sa2, sa3, district, region, nz):**
-- **Jobs.** Employees and business units in February 2026, and the same for February 2021. The text gives a change in
-  percent only from 100 employees up; below that, random rounding swamps it. Then the top three ANZSIC06 divisions by
-  employees, in plain words, each with its share of all employees. "Share in the top division" is `top1_share_pct`.
-- **New dwellings.** Dwellings consented November 2025 to October 2026, and November 2024 to October 2025. Each period
-  is split into houses, townhouses/flats/other units, apartments and retirement village units. The period labels come
-  from the file's last month, not from today's date.
-- **Per 1,000 dwellings: not given.** The ladder has no dwelling count; it counts parcels, building outlines and
-  addresses. This is said in the dwellings credit, and `per_1000_dwellings` is null.
+A first fetch that fails writes nothing.
 
-**How rounded and suppressed figures are treated:**
-- **SA2, district, region, NZ: Stats NZ's own rounded rows** (A, T, R, `RTotal`). They are never sums of SA2s.
-- **SA3: the sum of its SA2s' rounded figures.** Stats NZ publishes no SA3 figures. The sum is marked
-  `jobs_basis = "sum of SA2s"`, and the text says "Summed by land-query from N SA2 figures, each rounded by Stats NZ".
-  The credit says it too.
-- **A suppressed cell** is anything not a whole number. It gives no figure, never a zero:
-  - a suppressed SA2 total means that SA2 has no figure, and its SA3 gets no sum;
-  - a suppressed division is left out of the ranking and counted in `industries_suppressed`.
-- **A division with no row** for an area that has a total counts as 0.
-- **An SA2 not listed at all** has no figure, and is left out of the sums above it. It is counted
-  (`jobs_sa2s_missing`, `dw_sa2s_missing`), and the text says so for dwellings ("1 SA2 not in Stats NZ's table left
-  out").
-- **Dwellings.** An SA2 without all 12 months in a period, or with a suppressed cell, has no figure, and neither have
-  the areas above it (`dw_sa2s_unknown`). Otherwise sums are exact.
+**`build INDEX OUT`** places every parcel and writes `parcel_tracks.parquet` and `build.json` (counts, the tracks
+record, index build, sha256, the fetch used).
 
-**Vintage check: my call is to stop loudly.** Any A code or dwellings SA2 code that is not one of the ladder's SA2 2023
-codes stops the build. The message names the codes and suggests a 2026-boundary file. Nothing is dropped or counted
-silently.
+**Columns.**
 
-**Credits.** One per source, built from the data's own periods:
-- "Source: Stats NZ", the release name (for example "At February 2026", "Building consents issued: October 2026") and
-  CC BY 4.0 with its link;
-- the caveats: rounded, provisional, counted by where the business unit is, and that a consent is not a dwelling built;
-- what land-query changed.
+| Column | Meaning |
+| --- | --- |
+| `track_type` | DOC's type as a class |
+| `track_dist_m` | Straight-line distance, never a walking distance: 0 where a track crosses the parcel or is within 3 m; empty past 5 km, with `track_type` "None within 5 km" |
+| `track_name` | DOC's asset name, kept as written (often abbreviated) |
+| `track_note` | The services' note: track(s), DOC type and asset id (FlocID), distance; layer edit date, "acquired from DOC on <date>; it may now be out of date", the credit, "DOC's asset record, not track status: check doc.govt.nz before going" |
+| `track_note_map` | The map's short note: "Name (class), N m" or "Name (class), at the parcel" (up to 3, "and N more") |
 
-### Where they show
-- **Area files:** `area_stats.parquet` and `area_stats.json` in the ladder's out folder (see above). `areas.py`'s
-  docstring points to them.
-- **Map side panel (Area group):**
-  - `site/build_map.py` (`LQ_AREA_STATS`) writes `data/area_sa2.json`: each SA2's jobs line and dwellings line, keyed
-    by SA2 name (the panel has `sa2_name`), and the two credits once. Two SA2s of one name, or stats files their json
-    does not describe, stop the build.
-  - `map.js` fetches the file on the first parcel opened. It shows "Jobs in this neighbourhood (Stats NZ, by SA2)" and
-    "New dwellings consented in this neighbourhood (Stats NZ, by SA2)", then each source's credit once, only when its
-    line shows. All wording comes from `area_stats.py`.
-  - Real size: 898 KB, 85 KB gzipped, fetched once.
-  - `site/map.html` Sources has a row for the two tables.
-- **Map colour layers: none added.** The ladder draws no area measure since review finding 7 (the decile is
-  panel-only), so there was nothing cheap to extend. Drawing SA2 figures per parcel would repeat finding 7's problem.
-- **Query services** (parcel answers' `area`):
-  - `prepare_national.py` checks the stats files before writing anything. Mismatched files stop it; without them it
-    warns. It writes `OUT/area_stats.json` (2.9 MB for all SA2s) and `business` / `dwellings` provenance entries.
-  - `landquery.py` and `area_text.area_summary` add `jobs` (period, figures, the five years before, top industries,
-    basis, `rounded: true`, text), `new_dwellings` (both periods by kind, `per_1000_dwellings: null`, text), the
-    sources, and `stats_credits`, which holds each shown source's credit once per answer.
-  - The free Worker gives the identical answer. It reads `area_stats/<SA2 code % 32>.json` (about 90 KB each: the whole
-    table is too slow to parse on the free plan), with the credits in meta.json and no wording of its own.
-  - Both services' `parcel` tool description says so.
-  - The host image copies `pipeline/area_stats.py`.
-- **Publishing:**
-  - `publish_full.sh` passes `LQ_AREA_STATS` (default: the ladder's out folder) to the build and to the live check.
-  - `publish_if_changed.sh` gates on `test_area_stats.py` and fingerprints `area_stats.json`.
-  - `publish_free_if_changed.sh` fingerprints the stats files and `pipeline/area_stats.py`.
-  - `check_live.py` compares the live `area_sa2.json` with the build's, and the sample parcels' lines with
-    `area_stats.parquet`.
-- **SOURCES.md:** `business` and `dwellings` in the national register, and an "Area stats" section covering the files,
-  rounding, vintage and every column's basis. TASKS.md: T-139 progress, with a pointer from T-132.
+**Classes: my decisions.**
+- **"Short Walk (disabled)"** becomes "Short walk, easy access (wheelchair)". DOC's own web category says "Easy access
+  (wheelchair)", and the words "disabled", "closed" and "open" appear in no class or caveat (a test checks this).
+- **Pavement (10)** is left out and counted. These are paved paths at visitor centres and villages ("School Path",
+  "DOC Admin Path", "YHA Path"); naming one as the nearest DOC track would mislead.
+- **Cycle Track (9)** is kept. These are visitor tracks for bikes (Old Coach Road sections, Hokonui MTB).
+- **Empty type (4)** takes the type its SubObjectTypeKey names. All 4 have a key (they become 2 walking, 1 tramping, 1
+  easy tramping). A record with neither type nor key would be left out and counted.
+- **Order.** The eight classes fill the map shader's 8 colours, so "None within 5 km" is drawn as no value, with its
+  own legend words. The order (easiest first, then cycle) also breaks ties.
 
-## How I checked it
-- `pipeline/test_area_stats.py`: **13 passed**, on small stand-in CSVs. They cover:
-  - suppressed cells (a ".." division, a "C" total, an "S" dwellings cell);
-  - an SA2 missing from both tables;
-  - the vintage check, both tables and every year of the business table: a 2026 code stops the build;
-  - period labels;
-  - credits ("Source: Stats NZ", licence link, release names, "not given");
-  - SA3 sums against district, region and NZ rows;
-  - the 5-year change and its threshold;
-  - a missing month;
-  - zips, including a member named `../`;
-  - fetch: local zip, other hosts refused, a changed release refused;
-  - the command line end to end;
-  - stale parquet against its json.
-- `pipeline/test_areas.py`: **9 passed**, including the new join test. Its district code is looked up padded.
-- `site/test_site.py`: **55 passed**. New tests: the file and its credits, the name clash, stale files, the live check
-  (pass, a live copy differing, a line differing from the parquet), the fingerprint and gate. `site/test_popup.py`
-  (node): the panel lines, each credit once and only with its line, escaping, "constructor" / "__proto__" names, and
-  the file not loaded.
-- `service/test_service.py`: **67 passed**. New tests: the parcel `area` with jobs and dwellings, each credit once in
-  the whole answer, provenance, `about`, no sa2 column gives no figures, re-preparing without stats removes the old
-  file, a mismatch stops before writing, build_cells' 32 files equal the table, the free publish fingerprint, and the
-  image copies the module. `service/free/test_area_worker.py`: **7 passed**, including Worker = landquery on jobs,
-  dwellings, a missing SA2, and dwellings only.
-- **Other pipeline tests:** consents 32, conservation 21, finish 3, liquefaction 38, measures 5, national 46, review 55, tsunami 22, walking 5 and zoning 5, all passed; so did free/test_density 4 and test_deploy 6 (all run again after the last change).
-- **Real files**, with a stand-in ladder built from the dwellings file's SA2 list and district names (the real
-  `meshblocks.parquet` is outside this folder): the build took **18.5 s, peak 0.66 GB**. 2,395 SA2s; 2,296 with jobs
-  lines. Samples:
-  - **Wellington City (T047):** 164,700 employees in 28,653 units (February 2026); February 2021: 160,000 in 28,794
-    (up 3%). Most employees in public administration and safety (25%), professional services (14%), health care
-    (10%). 791 dwellings consented November 2025 to October 2026 (houses 214, townhouses etc. 339, apartments 173,
-    retirement units 65); 553 the year before.
-  - **Kāpiti Coast:** 15,100 employees; 274 dwellings consented (320 the year before).
-  - **NZ:** 2,446,100 employees; 40,730 dwellings consented (35,552 the year before).
-- `node --check` is clean on `map.js` and the Worker.
-- I did not run a full map build or `test_free.py`: both need network, the national index or wrangler.
+**Wired in like conservation land:**
+- **Query services.** `prepare_national.py --tracks DIR [--tracks-if-present]`, national: the file must hold every
+  index parcel, and a stale or mismatched file is refused. `track_note` is note-only. The provenance key `tracks` names
+  DOC with its licence, credit and acquisition date; `about`, the credits and the dataset list name DOC tracks.
+  Register rows are in SOURCES.md and the catalogue.
+- **Host and free service.** The host reads `LANDQ_TRACKS_DIR` (Dockerfile note). The free publish passes the folder
+  and fingerprints it. The terms text in `server_text.py` and the Worker says DOC tracks.
+- **Map.** A group "DOC tracks" sits straight after "Conservation land (DOC)", with `track_type` and `track_dist_m`
+  and the short note under the class.
+  - Once on the page: the fixed sentences (DOC's edit date, the acquisition date, "it may now be out of date", the
+    credit, the caveat, "straight lines, not walking distances; names are DOC's asset names"). They reach `meta.json`
+    `group_notes` from `build.json`.
+  - The Sources table and footer carry the credit with "may now be out of date".
+  - `map.js` is unchanged; it already shows group notes.
+- **Live check.** `check_live.py` compares each sample parcel's class, distance (to the metre) and short note with
+  `LQ_TRACKS`'s file, and the group note with `build.json`.
+- **Publish.** `publish_full.sh` places parcels again after a refetch or a new index, and exports `LQ_TRACKS` for the
+  build and the live check. `publish_if_changed.sh` fingerprints the file and runs `test_tracks.py` in its gate.
+- **Timer.** `service/laptop/landquery-tracks-fetch.{service,timer}` runs on the 1st at 01:10 NZ; the laptop README
+  is updated.
+- **Docs.** Design note: `docs/proposals/2026-12-05-doc-tracks.md`. The TASKS.md T-139 line is updated.
 
-## For the chief of staff: the first real build (laptop, after this branch is on main)
-```sh
-cd ~/work/projects/land-query
-A=~/work/projects/land-query-areas            # the ladder: mb/ (meshblocks.parquet), nzdep/, out/
-mkdir -p "$A/statsnz"
-# 1. fetch each release once (or pass the local zips you already have instead of the URL)
-.venv/bin/python pipeline/area_stats.py fetch https://www.stats.govt.nz/assets/Uploads/New-Zealand-business-demography-statistics/New-Zealand-business-demography-statistics-At-February-2026/Download-data/geographic-units-by-industry-and-statistical-area-2000-2026-descending-order.zip "$A/statsnz"
-.venv/bin/python pipeline/area_stats.py fetch https://www.stats.govt.nz/assets/Uploads/Building-consents-issued/Building-consents-issued-October-2026/Download-data/new-dwellings-consented-by-statistical-area-2-october-2026.zip "$A/statsnz"
-# 2. build into the ladder's out folder (~20 s, under 1 GB); prints the counts and the SA2-sum vs NZ cross-check
-.venv/bin/python pipeline/area_stats.py build "$A/mb" \
-  "$A/statsnz/geographic-units-by-industry-and-statistical-area-2000-2026-descending-order.zip" \
-  "$A/statsnz/new-dwellings-consented-by-statistical-area-2-october-2026.zip" "$A/out"
-# expect: 2,395 SA2s; 2,296 listed in the jobs table, 99 not; 0 suppressed cells; 2,445,691 vs 2,446,100 employees;
-# dwellings November 2025 to October 2026. A "not in the area ladder's SA2 2023 list" error means the wrong file.
-# 3. publish as usual: the map and the free service both notice area_stats.json
-site/publish_if_changed.sh
+## Findings in the data (for the lead)
+- **USER_STATUS.** The layer **does** have a status-like field: CharName2 USER_STATUS, CharValue2 OPEN 3,129 /
+  CLSD 131 / INIT 7 / REMD 2. Also SYSTEM_STATUS (CharValue15) INAC 5. The very first record ("T3: Coppermine Track")
+  reads CLSD. Its meaning for visitors is undocumented, so it is **not used**, and nothing says open or closed. If
+  CLSD means closed or decommissioned, those 131 tracks may still be named as a parcel's nearest. That is a decision
+  for the lead or owner (see "Needs lead").
+- **Accuracy.** Every line's DataCaptureAccuracyStr is "Automatically generated by script (default geometry)".
+- **Type and key disagree** on 4 records, so SubObjectType comes first and the key is used only where the type is
+  empty.
+
+## Measured (national stand-in)
+The full DOC Tracks copy went through the real fetch path, with a stand-in reader (0.2 s, 3,259 tracks: 10 Pavement
+left out, 4 typed from their key). The parcels were synthetic, 15-60 m boxes in shuffled id order: half within 3 km of
+a track, half anywhere in New Zealand's box. Real parcels have more points than boxes, so allow up to twice the time.
+
+| Parcels | `tracks.py build` (wall) | Peak RSS | Join file |
+| --- | --- | --- | --- |
+| 250,000 | 10 s | 0.72 GB | 7 MB |
+| 2,470,000 | 93 s | 3.85 GB | 63 MB |
+
+Side panel, as JSON (UTF-8, quotes and commas), on the 2.47M run:
+
+| Column | Size |
+| --- | --- |
+| `track_type` | 43 MB |
+| `track_dist_m` | 14 MB |
+| `track_note_map` | 77 MB (27 characters mean; 50 where there is one) |
+| **Total** | **about 0.13 GB**, about +8% on the 1.7 GB side panel |
+| The full `track_note` instead (360 characters mean) | 0.9 GB, which is why the map takes the short note |
+
+Counts on the 2.47M run:
+- 46% none within 5 km;
+- 23,052 parcels with a track at the parcel;
+- 656,485 within 1 km.
+
+Real parcels sit closer to tracks than the "anywhere" half, so expect more notes and up to about 0.2 GB. Peak memory
+(3.85 GB) is comparable to conservation land's (2.3-3.0 GB). It comes from holding all parcels' columns before the
+sort, as conservation.py does.
+
+## How it was checked
+Each suite was run with `/usr/local/lib/claude-worker/venv-landquery/bin/python`. All passed, none skipped:
+
+| Suite | Result |
+| --- | --- |
+| Every pipeline test file | 13 files: test_areas 9, test_area_stats 13, test_consents 32, test_conservation 21, test_finish 3, test_liquefaction 38, test_measures 5, test_national 46, test_review 55, test_tracks 21 (new), test_tsunami 22, test_walking 5, test_zoning 5 |
+| `site/test_site.py` | 63 ok (6 new tracks tests) |
+| `site/test_popup.py` | all ok |
+| `service/test_service.py` | 70 ok (3 new) |
+| `service/free/test_area_worker.py` | 7 ok |
+
+The new tests cover the lead's list:
+- keep-last: failure, unknown type, licence moved or missing (a stand-in server whose item lacks licenseInfo, with the
+  licence only in the layer description), empty, shrink by count and by length;
+- the deprecated item;
+- unknown type, key and ObjectType;
+- the 5 km cap;
+- touching (3 m) and crossing;
+- tie order;
+- pieces equal to the whole line;
+- determinism (shuffled input gives identical columns);
+- the build in order;
+- the services' refusal of stale files;
+- the free publish fingerprint;
+- the host;
+- check_live (values and the group note);
+- the credit once on the page and the publish rebuild condition.
+
+One existing test was loosened. A site test pinned the exact source text of the join line, which now ends with the
+tracks join. It now checks the parts, as was done for liquefaction when conservation land was added.
+
+## First fetch and build (exact commands, on the laptop)
 ```
-- **The host** gets them when `LANDQ_AREAS_DIR` is that out folder (rebuild the image: it now copies
-  `pipeline/area_stats.py`).
-- **Next releases.** The URL and file names change per release: pass the new URL to `fetch`, then `build` with the new
-  zips. The next business demography release (February 2027) may move to newer SA2 boundaries. If it does, the build
-  stops on the vintage check, and the ladder needs those boundaries first.
+cd ~/work/projects/land-query
+.venv/bin/python pipeline/tracks.py fetch ~/work/projects/land-query-tracks
+.venv/bin/python pipeline/tracks.py build ~/work/projects/land-query-national/index.parquet ~/work/projects/land-query-tracks
+```
+(`~/work/projects/land-query-national` is `publish_full.sh`'s default `$NAT`; after the fetch, the next
+`site/publish_full.sh` runs the build by itself.) Then install the timer:
+```
+cp service/laptop/landquery-tracks-fetch.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now landquery-tracks-fetch.timer
+```
 
 ## Needs lead
-- **The first real build and publish** (the commands above). They need the laptop's `meshblocks.parquet`, the release
-  zips (network, or the copies in `~/work/projects/land-query-areas/statsnz-raw`) and a publish. I did none of these.
-- **AGENTS.md asks to read the ai-working-practices README at the start**, which is outside content (GitHub). I did not
-  read it: no network.
-- **Owner's view, before outside use:**
-  - Employee counts for small SA2s are rounded and can be single digits; they are shown as Stats NZ gives them, with
-    the rounding caveat in the credit.
-  - Per 1,000 dwellings would need a dwelling count (Census 2023 dwellings by SA2, also Stats NZ CC BY). This is a
-    small follow-up if wanted.
-- **Not done:** an area tool in the query services (ask for an SA2, district or region's figures directly). Today the
-  figures come with a parcel's answer. The data is ready for one (`area_stats.parquet` has every level), and it would
-  suit the professional buyers better.
+- **Network and laptop.** The first live fetch (network) and build, the timer install, then a publish. Check a few
+  parcels against DOC's own map at that time.
+- **USER_STATUS.** Decide whether CLSD (131) and SYSTEM_STATUS INAC (5) records should be left out or said so; this
+  needs DOC's meaning, which I did not seek (no contact, no web).
+- **Merge and deploy.** Merging this branch, and deploying the free service and the host with `--tracks` /
+  `LANDQ_TRACKS_DIR`.

@@ -121,7 +121,11 @@ Timing and memory: see "Measured" below.
   gate.
 
 ## Measured
-See REPORT.md (national stand-in: build time, peak memory, side-panel growth).
+The full layer, with synthetic parcels (half within 3 km of a track, half anywhere; 15-60 m boxes):
+- **250,000 parcels:** 10 s, peak 0.72 GB.
+- **2,470,000 parcels:** 93 s, peak 3.85 GB, join file 63 MB.
+- **Side panel:** about +0.13 GB (43 MB class, 14 MB distance, 77 MB short note, mean 27 characters). The full note
+  (mean 360 characters) would add 0.9 GB.
 
 ## Not done
 - **USER_STATUS (OPEN/CLSD) and SYSTEM_STATUS (INAC).** Not used. Their meaning for visitors is not documented, and the
