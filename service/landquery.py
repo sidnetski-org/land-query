@@ -29,8 +29,10 @@ NOT_FILTERABLE = {"nzdep_decile", "mb2023"}
 PARCEL_ONLY = {"nzdep_decile", "mb2023"}   # mb2023 too: joined to NZDep's meshblock table it is the decile (re-review 5 Dec)
 # a hazard's note (T-134): long free text, read with the parcel's class, never a search condition; the class is the
 # condition (liq_class = 'Possible', tsunami_zone in [...]). Returned in parcel answers and search rows alike.
-NOTE_ONLY = {"tsunami_zone_note": "tsunami_zone", "liq_note": "liq_class"}
-HAZARD_KEYS = ("tsunami", "liquefaction")   # their provenance entries name each council source and its credit
+# T-139: conservation land's note likewise (filter on cons_type, or cons_strip_m = 0 for parcels beside a marginal strip)
+NOTE_ONLY = {"tsunami_zone_note": "tsunami_zone", "liq_note": "liq_class", "cons_note": "cons_type"}
+# their provenance entries name each source and its credit (councils for the hazards; DOC for conservation land, T-139)
+HAZARD_KEYS = ("tsunami", "liquefaction", "conservation")
 MAX_OFFSET = 100_000
 MAX_BBOX_M = 20_000          # a box at most 20 km across (T-59: promised, now enforced)
 WIDE_COLUMNS = 20            # asking for more columns than this counts as asking for all of them
@@ -115,7 +117,8 @@ class LandQuery:
                       ("localities", "localities"), ("elevation", "LiDAR and the 8 m elevation model"),
                       ("districts", "Stats NZ district boundaries"), ("zoning", "council district plan zones (open licence)"), ("hazards", "council flood and coastal hazard areas (open licence)"),
                       ("meshblocks", "Stats NZ 2023 meshblocks and areas (SA2, town)"), ("nzdep", "the NZDep2023 deprivation index (University of Otago)"),
-                      ("tsunami", "council tsunami evacuation zones (open licence)"), ("liquefaction", "council liquefaction assessments (open licence)")]
+                      ("tsunami", "council tsunami evacuation zones (open licence)"), ("liquefaction", "council liquefaction assessments (open licence)"),
+                      ("conservation", "DOC public conservation land (CC BY 4.0)")]
 
     def dataset_sources(self):
         """The sources these results were built from: for the national index, those its provenance records (a build
@@ -132,7 +135,14 @@ class LandQuery:
         # the hazard sources' own licences and credits (T-134): Wairarapa's zones are CC BY 3.0 NZ, so named one by one
         own = [f"{c['council']} ({c['licence']})" if c["source"] == "tsunami" else c["credit"] for c in self.credits()]
         return "CC BY 4.0: attribute " + ", ".join(who) + "." + (
-            " Tsunami zones and liquefaction: " + "; ".join(own) + " (see `credits`)." if own else "")
+            f" {self.credit_heading()}: " + "; ".join(own) + " (see `credits`)." if own else "")
+
+    def credit_heading(self):
+        """Which of the joined files the credits cover (T-134 hazards; T-139 conservation land)."""
+        names = dict(tsunami="Tsunami zones", liquefaction="liquefaction", conservation="conservation land")
+        have = [names[k] for k in HAZARD_KEYS if (self.prov.get(k) or {}).get("sources")]
+        s = ", ".join(have[:-1]) + " and " + have[-1] if len(have) > 1 else (have[0] if have else "")
+        return s[:1].upper() + s[1:]
 
     def describe_columns(self, contains=None):
         if contains is not None and not isinstance(contains, str): raise QueryError("contains is text to look for in column names and meanings")

@@ -77,7 +77,7 @@ def test_liquefaction_classes_join_the_national_rows_as_a_hazards_measure_in_the
     assert len(set(pal)) == len(pal) and "Undetermined" in m["liq_class"][0]
     assert "Not assessed" in B.CAT_NONE["liq_class"]
     src = open(os.path.join(HERE, "build_map.py")).read()
-    assert "(LIQUEFACTION, LIQ_COLS)] if NATIONAL and f]" in src and "TSUNAMI_COLS + LIQ_COLS:" in src   # joined and checked
+    assert "(LIQUEFACTION, LIQ_COLS)" in src and "if NATIONAL and f]" in src and "TSUNAMI_COLS + LIQ_COLS" in src   # joined and checked
 
 
 def test_a_liquefaction_file_naming_a_parcel_twice_stops_the_build():
@@ -100,6 +100,90 @@ def test_the_map_page_credits_every_enabled_liquefaction_council():
     assert "Contains data from Christchurch City Council, licensed under CC BY 4.0" in on
     assert "Contains data from Auckland Council, licensed under CC BY 4.0" in on
     for credit in on: assert credit in sources and credit in footer, credit
+
+
+def test_conservation_land_joins_the_national_rows_in_its_own_group_and_colours():
+    """T-139: cons_type, cons_dist_m, cons_pct and cons_strip_m come from LQ_CONSERVATION's parquet as liquefaction's
+    do, in a group of their own; the classes are the pipeline's, in order, with "None within 5 km" last (the neutral
+    slate); the map's short note (cons_note_map, never the services' full cons_note) is shown under the class; joined
+    and checked like the other files."""
+    import duckdb, pandas as pd, sys
+    d = tempfile.mkdtemp(); nf, cf = os.path.join(d, "i.parquet"), os.path.join(d, "c.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2, 3], area_m2=[10.0, 20.0, 30.0])).to_parquet(nf)
+    pd.DataFrame(dict(parcel_id=[1, 2], cons_type=["Marginal strip", "None within 5 km"], cons_dist_m=[0.0, None],
+                      cons_pct=[0.0, 0.0], cons_strip_m=[0.0, None], cons_note=["n", "n"], cons_note_map=["m", None])).to_parquet(cf)
+    rows = duckdb.sql(f"SELECT parcel_id, cons_type, cons_dist_m, cons_strip_m, cons_note_map FROM {B.national_source(nf, [(cf, B.CONS_COLS)])} ORDER BY parcel_id").fetchall()
+    assert rows == [(1, "Marginal strip", 0.0, 0.0, "m"), (2, "None within 5 km", None, None, None), (3, None, None, None, None)], rows
+    assert "cons_note" not in B.CONS_COLS and "cons_note" not in B.DETAIL   # the full note stays out of the side panel
+    m = {k: (label, group, scale) for k, label, _, group, scale in B.MEASURES}
+    assert m["cons_type"][1:] == ("Conservation land (DOC)", "cat") and "indicative boundaries" in m["cons_type"][0]
+    assert all(m[k][1:] == ("Conservation land (DOC)", "lin") for k in ("cons_dist_m", "cons_pct", "cons_strip_m"))
+    assert B.NOTES["cons_type"] == ["cons_note_map"] and B.FIXED["cons_pct"] == (0, 100) and B.FIXED["cons_dist_m"] == (0, 5000)
+    sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import conservation
+    assert B.CATS["cons_type"] == conservation.CLASSES + [conservation.NONE]
+    assert B.FIXED["cons_strip_m"] == B.FIXED["cons_dist_m"] == (0, conservation.CAP)
+    pal = B.CAT_PAL["cons_type"]; assert len(pal) == len(B.CATS["cons_type"]) <= 8 and len(set(pal)) == len(pal)
+    assert pal[-1] == B.CAT_PAL["tsunami_zone"][-1]   # none within 5 km: the neutral slate
+    assert set(B.CONS_COLS) - {"cons_note_map"} <= set(B.MKEYS) and "cons_note_map" in B.NOTE_FIELDS
+    src = open(os.path.join(HERE, "build_map.py")).read()
+    assert "(CONSERVATION, CONS_COLS)] if NATIONAL and f]" in src and "LIQ_COLS + CONS_COLS:" in src   # joined and checked
+
+
+def test_a_conservation_file_naming_a_parcel_twice_stops_the_build():
+    import pandas as pd
+    d = tempfile.mkdtemp(); nf, cf = os.path.join(d, "index.parquet"), os.path.join(d, "parcel_conservation.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2])).to_parquet(nf)
+    pd.DataFrame(dict(parcel_id=[2, 2], cons_type=["Reserve", "Reserve"], cons_dist_m=[0.0, 0.0], cons_pct=[1.0, 1.0],
+                      cons_strip_m=[9.0, 9.0], cons_note=["n", "n"], cons_note_map=["m", "m"])).to_parquet(cf)
+    try: B.check_joins(nf, [(cf, B.CONS_COLS)]); assert False
+    except SystemExit as e: assert "more than once" in str(e)
+
+
+def test_a_conservation_file_from_before_the_map_note_stops_the_build_with_a_reason():
+    """5 Dec: a parcel_conservation.parquet built before cons_note_map existed is refused by name, not by a SQL error."""
+    import pandas as pd
+    d = tempfile.mkdtemp(); nf, cf = os.path.join(d, "index.parquet"), os.path.join(d, "parcel_conservation.parquet")
+    pd.DataFrame(dict(parcel_id=[1, 2])).to_parquet(nf)
+    pd.DataFrame(dict(parcel_id=[1], cons_type=["Reserve"], cons_dist_m=[0.0], cons_pct=[1.0], cons_strip_m=[9.0],
+                      cons_note=["n"])).to_parquet(cf)
+    try: B.check_joins(nf, [(cf, B.CONS_COLS)]); assert False
+    except SystemExit as e: assert "no column cons_note_map" in str(e) and "rebuild" in str(e)
+
+
+def test_the_conservation_groups_fixed_words_are_once_on_the_page_from_build_json():
+    """T-139 (5 Dec): DOC's edit and fetch dates, the credit, the caveat and what a marginal strip is are in meta.json's
+    group_notes (from the lands' record in build.json beside the parcel file), shown by map.js in the legend and once
+    under the group in the panel, never in each parcel's row; the Sources table says what a marginal strip is."""
+    import json, sys
+    sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import conservation
+    d = tempfile.mkdtemp(); cf = os.path.join(d, "parcel_conservation.parquet"); open(cf, "w").close()
+    rec = dict(conservation.SOURCE, fetched="2026-12-05T02:00:00Z", edited="2026-12-04", areas=10953)
+    json.dump(dict(parcels=1, lands=rec), open(os.path.join(d, "build.json"), "w"))
+    n = B.cons_page_note(cf)
+    assert n == ("DOC Public Conservation Land (layer last edited 2026-12-04), fetched 2026-12-05. " + conservation.SOURCE["credit"]
+                 + ". Indicative boundaries; check with DOC and the title. A marginal strip is land along a river, lake or the sea"
+                 " kept for conservation and public access (Conservation Act 1987, Part 4A).")
+    old = (B.NATIONAL, B.CONSERVATION)
+    try:
+        B.NATIONAL, B.CONSERVATION = "x", cf; assert B.group_notes() == {"Conservation land (DOC)": n}
+        B.CONSERVATION = None; assert B.group_notes() == {}
+    finally: B.NATIONAL, B.CONSERVATION = old
+    json.dump(dict(parcels=1), open(os.path.join(d, "build.json"), "w")); assert B.cons_page_note(cf) is None   # older build.json
+    src = open(os.path.join(HERE, "build_map.py")).read(); assert "group_notes=group_notes()" in src
+    js = open(os.path.join(HERE, "map.js")).read()
+    assert js.count("+ groupNoteHtml(mode)") == 2 and "const gn = groupNote(grp)" in js   # both legends, the panel's group
+    page = open(os.path.join(HERE, "map.html")).read(); sources = page[page.index('id="sources"'):page.index('id="status"')]
+    assert "Conservation Act 1987, Part 4A" in sources and "check with DOC and the title" in sources
+
+
+def test_the_map_page_credits_doc_for_conservation_land():
+    page = open(os.path.join(HERE, "map.html"), encoding="utf-8").read()
+    sources = page[page.index('id="sources"'):page.index("</section>", page.index('id="sources"'))]
+    footer = page[page.index("<footer"):page.index("</footer>")]
+    import sys; sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import conservation
+    credit = conservation.SOURCE["credit"]   # the same words in each parcel's note
+    assert credit == "Contains DOC Public Conservation Land data from the Department of Conservation, licensed CC BY 4.0"
+    assert credit in sources and credit in footer and "check with DOC and the title" in sources
 
 
 def test_the_page_script_parses():
@@ -370,6 +454,26 @@ def test_publish_places_liquefaction_parcels_again_after_a_refetch_or_a_new_inde
     assert pub.count('[ -s "$LIQ" ] && export LQ_LIQUEFACTION="$LIQ"') == 2   # the build and the live check
 
 
+def test_publish_places_conservation_parcels_again_after_a_refetch_or_a_new_index():
+    """As liquefaction's (T-139): conservation.py fetch (monthly) writes lands.json; the next publish places parcels again."""
+    import re, subprocess
+    line = next(l for l in open(os.path.join(HERE, "publish_full.sh")) if 'CONS")/lands.parquet" ]' in l)
+    assert 'conservation.py" build "$NAT/index.parquet" "$(dirname "$CONS")"' in open(os.path.join(HERE, "publish_full.sh")).read()
+    cond = re.search(r"if (.*); then", line).group(1)
+    d = tempfile.mkdtemp(); T = os.path.join(d, "parcel_conservation.parquet"); idx = os.path.join(d, "index.parquet")
+    def touch(path, t): open(path, "a").write("x"); os.utime(path, (t, t))
+    def rebuilds(): return subprocess.run(["bash", "-c", f"if {cond}; then echo yes; fi"], env=dict(os.environ, NAT=d, CONS=T),
+                                          capture_output=True, text=True).stdout.strip() == "yes"
+    touch(idx, 100); touch(os.path.join(d, "lands.parquet"), 100); touch(os.path.join(d, "lands.json"), 100); touch(T, 200)
+    assert not rebuilds()
+    touch(os.path.join(d, "lands.json"), 300); assert rebuilds()
+    touch(os.path.join(d, "lands.json"), 100); touch(idx, 300); assert rebuilds()
+    pub = open(os.path.join(HERE, "publish_full.sh")).read()
+    assert pub.count('[ -s "$CONS" ] && export LQ_CONSERVATION="$CONS"') == 2   # the build and the live check
+    gate = open(os.path.join(HERE, "publish_if_changed.sh")).read()
+    assert 'test_conservation.py >/dev/null' in gate and 'conservation $(mtime "$CONS")' in gate
+
+
 def test_the_map_links_the_terms_of_use_and_the_build_and_publish_carry_them():
     """T-138: the map's footer links terms.html; the page says information only, never advice, no warranty, liability
     nil, and points to the credits; the build copies it beside index.html and the publish sends it to Pages, never
@@ -404,7 +508,7 @@ def run_publish_if_changed(missing=(), runs=1):
     def script(rel, body):
         f = os.path.join(lq, rel); open(f, "w").write("#!/bin/sh\n" + body + "\n"); os.chmod(f, 0o755)
     script(".venv/bin/python", f'exec {sys.executable} "$@"')
-    for f in ("test_areas.py", "test_tsunami.py", "test_liquefaction.py"): open(os.path.join(lq, "pipeline", f), "w").write("")
+    for f in ("test_areas.py", "test_tsunami.py", "test_liquefaction.py", "test_conservation.py"): open(os.path.join(lq, "pipeline", f), "w").write("")
     script("site/publish_full.sh", 'echo map >> "$HOME/ran"')
     script("service/free/publish_free_if_changed.sh", 'echo free >> "$HOME/ran"')
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
@@ -416,11 +520,11 @@ def run_publish_if_changed(missing=(), runs=1):
     subprocess.run(git + ["-C", lq, "push", "-q", "origin", "main"], **q)
     files = dict(index=os.path.join(data, "RUN_ID"), areas=os.path.join(data, "parcel_areas.parquet"),
                  walk=os.path.join(data, "parcel_walk.parquet"), tsunami=os.path.join(data, "parcel_tsunami.parquet"),
-                 liquefaction=os.path.join(data, "parcel_liquefaction.parquet"))
+                 liquefaction=os.path.join(data, "parcel_liquefaction.parquet"), conservation=os.path.join(data, "parcel_conservation.parquet"))
     for k, f in files.items():
         if k not in missing: open(f, "w").write("123\n")
     env = dict(os.environ, HOME=home, LQ=lq, LQ_NATIONAL=data, LQ_AREAS=files["areas"], LQ_WALK=files["walk"],
-               LQ_TSUNAMI=files["tsunami"], LQ_LIQUEFACTION=files["liquefaction"])
+               LQ_TSUNAMI=files["tsunami"], LQ_LIQUEFACTION=files["liquefaction"], LQ_CONSERVATION=files["conservation"])
     codes, out = [], ""
     for _ in range(runs):
         r = subprocess.run(["bash", os.path.join(HERE, "publish_if_changed.sh")], env=env, capture_output=True, text=True)
@@ -437,7 +541,7 @@ def test_the_map_publish_goes_on_when_an_input_file_is_missing():
     if not (shutil.which("git") and shutil.which("flock")): print("SKIPPED without git and flock"); return
     codes, out, ran = run_publish_if_changed()
     assert codes == [0] and ran == ["map", "free"] and "published: code " in out, out
-    for gone in (("tsunami",), ("liquefaction",), ("walk",), ("areas",), ("index",), ("areas", "walk", "tsunami", "liquefaction")):
+    for gone in (("tsunami",), ("liquefaction",), ("conservation",), ("walk",), ("areas",), ("index",), ("areas", "walk", "tsunami", "liquefaction", "conservation")):
         codes, out, ran = run_publish_if_changed(gone, runs=2)
         assert codes == [0, 0] and ran == ["map", "free"], (gone, codes, out)
         assert "published: code " in out and "nothing changed since the last publish" in out, (gone, out)
@@ -454,42 +558,62 @@ def test_the_live_check_compares_tsunami_and_liquefaction_values_with_their_file
     import check_live as C
     site, live = tempfile.mkdtemp(), tempfile.mkdtemp()
     build, data_url = "b123", "https://data.example"
-    cols = ["c", "tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note", "liq_class", "liq_pct", "liq_note"]
+    cols = ["c", "tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note", "liq_class", "liq_pct", "liq_note",
+            "cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note_map"]
     ids = C.FIXED + [11, 12, 13, 14, 15]
-    good = {p: ["n", None, None, None, None, None, None] for p in ids}
-    good[C.FIXED[0]] = ["n", "Red", 40.0, "zones note", None, None, None]
-    good[11] = ["n", "Outside", 2.5, "zones note", "Possible", 62.0, "liq note"]
-    tf, lf = os.path.join(site, "t.parquet"), os.path.join(site, "l.parquet")
+    good = {p: ["n", None, None, None, None, None, None, None, None, None, None, None] for p in ids}
+    good[C.FIXED[0]] = ["n", "Red", 40.0, "zones note", None, None, None, "Marginal strip", 0.0, 0.0, 0.0, "cons note"]
+    good[11] = ["n", "Outside", 2.5, "zones note", "Possible", 62.0, "liq note", "None within 5 km", None, 0.0, None, "far note"]
+    good[12][1:] = [None] * 6 + ["Reserve", 352.0, 0.0, 1210.0, "res note"]
+    tf, lf, cf = os.path.join(site, "t.parquet"), os.path.join(site, "l.parquet"), os.path.join(site, "c.parquet")
+    pd.DataFrame(dict(parcel_id=[C.FIXED[0], 11, 12], cons_type=["Marginal strip", "None within 5 km", "Reserve"],
+                      cons_dist_m=[0.0, None, 352.0], cons_pct=[0.0, 0.0, 0.0], cons_strip_m=[0.0, None, 1210.0],
+                      cons_note=["full cons note", "full far note", "full res note"],
+                      cons_note_map=["cons note", "far note", "res note"])).to_parquet(cf)
+    import sys; sys.path.insert(0, os.path.join(HERE, "..", "pipeline")); import conservation
+    rec = dict(conservation.SOURCE, fetched="2026-12-05T02:00:00Z", edited="2026-12-04")
+    json.dump(dict(lands=rec), open(os.path.join(site, "build.json"), "w"))
+    group = {"Conservation land (DOC)": conservation.page_note(rec)}
     pd.DataFrame(dict(parcel_id=[C.FIXED[0], 11], tsunami_zone=["Red", "Outside"], tsunami_zone_pct=[40.0, 2.54],
                       tsunami_zone_note=["zones note", "zones note"])).to_parquet(tf)
     pd.DataFrame(dict(parcel_id=[11], liq_class=["Possible"], liq_pct=[62.0], liq_note=["liq note"])).to_parquet(lf)
-    def write(rows):
+    def write(rows, groups=group):
         for d in (site, live):
             os.makedirs(os.path.join(d, "data", "detail"), exist_ok=True)
             open(os.path.join(d, "BUILD.txt"), "w").write(build)
-            json.dump(dict(detail_fields=cols), open(os.path.join(d, "data", "meta.json"), "w"))
+            json.dump(dict(detail_fields=cols, group_notes=groups), open(os.path.join(d, "data", "meta.json"), "w"))
             json.dump({}, open(os.path.join(d, "data", "search.json"), "w"))
             json.dump({str(p): r for p, r in rows.items()}, open(os.path.join(d, "data", "detail", "0.json"), "w"))
     def get(url):
         if "/builds/" not in url: return f"<html>{build} {data_url}/builds/{build}/</html>".encode()
         return open(os.path.join(live, "data", url.split(f"/builds/{build}/")[1].split("?")[0]), "rb").read()
-    old = (C.get, os.environ.get("LQ_TSUNAMI"), os.environ.get("LQ_LIQUEFACTION"), os.environ.get("LQ_DATA_URL"))
+    old = (C.get, os.environ.get("LQ_TSUNAMI"), os.environ.get("LQ_LIQUEFACTION"), os.environ.get("LQ_DATA_URL"), os.environ.get("LQ_CONSERVATION"))
     n_random, C.N_RANDOM = C.N_RANDOM, len(ids)   # every parcel in the sample
-    C.get = get; os.environ.update(LQ_TSUNAMI=tf, LQ_LIQUEFACTION=lf, LQ_DATA_URL=data_url)
+    C.get = get; os.environ.update(LQ_TSUNAMI=tf, LQ_LIQUEFACTION=lf, LQ_DATA_URL=data_url, LQ_CONSERVATION=cf)
     import contextlib, io
     try:
         write(good)
         out = io.StringIO()
         with contextlib.redirect_stdout(out): assert C.main(site, "https://site.example") == 0, out.getvalue()
         for p, i, v, what in [(11, 4, "Unlikely", "liquefaction"), (C.FIXED[0], 2, 41.0, "tsunami"), (12, 1, "Red", "tsunami"),
-                              (11, 6, "other note", "liquefaction")]:
+                              (11, 6, "other note", "liquefaction"),
+                              # T-139: conservation land's class, distances (a metre out), share and map note (the
+                              # services' full note in its place fails too)
+                              (12, 7, "Conservation area", "conservation land"), (12, 8, 354.0, "conservation land"),
+                              (11, 8, 12.0, "conservation land"), (C.FIXED[0], 10, None, "conservation land"),
+                              (C.FIXED[0], 9, 3.0, "conservation land"), (12, 11, "other", "conservation land"), (12, 11, "full res note", "conservation land"),
+                              (13, 7, "Reserve", "conservation land")]:
             bad = {k: list(r) for k, r in good.items()}; bad[p][i] = v; write(bad)
             out = io.StringIO()
             with contextlib.redirect_stdout(out): assert C.main(site, "https://site.example") == 1
             assert f"FAIL parcel {p}: {what} values" in out.getvalue(), out.getvalue()
+        for groups in ({}, {"Conservation land (DOC)": "DOC, fetched 2026-11-05"}):   # the page's group note: missing, or stale
+            write(good, groups); out = io.StringIO()
+            with contextlib.redirect_stdout(out): assert C.main(site, "https://site.example") == 1
+            assert "FAIL conservation group note on the page" in out.getvalue(), out.getvalue()
     finally:
         C.get, C.N_RANDOM = old[0], n_random
-        for k, v in zip(("LQ_TSUNAMI", "LQ_LIQUEFACTION", "LQ_DATA_URL"), old[1:]):
+        for k, v in zip(("LQ_TSUNAMI", "LQ_LIQUEFACTION", "LQ_DATA_URL", "LQ_CONSERVATION"), old[1:]):
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
 

@@ -8,6 +8,8 @@ without them and says so; one alone, or files of another index build, stop the s
 LANDQ_TSUNAMI_DIR, LANDQ_LIQUEFACTION_DIR (optional, T-134): pipeline/tsunami.py's and pipeline/liquefaction.py's
 folders for that index (parcel file, build.json, zones.json or areas.json), taken the same way: all three joined, none
 skipped with a warning, a set cut short or parcel files stale against their fetch or the index stop the start.
+LANDQ_CONSERVATION_DIR (optional, T-139): pipeline/conservation.py's folder (parcel_conservation.parquet, build.json,
+lands.json), taken the same way.
 """
 import hashlib, json, os, sys, urllib.request
 
@@ -39,12 +41,13 @@ def prepared_as(tag, areas, hazards=None):
     return out
 
 
-def prepare_release(tag, assets, areas_dir=None, tsunami_dir=None, liquefaction_dir=None):
+def prepare_release(tag, assets, areas_dir=None, tsunami_dir=None, liquefaction_dir=None, conservation_dir=None):
     """Download the release (unless that is already there) and prepare it, with the area and hazard files when present."""
     from prepare_national import area_files, hazard_files, prepare
     areas = area_files(areas_dir, if_present=True)
     hazards = {"tsunami": hazard_files("tsunami", tsunami_dir, if_present=True),
-               "liquefaction": hazard_files("liquefaction", liquefaction_dir, if_present=True)}
+               "liquefaction": hazard_files("liquefaction", liquefaction_dir, if_present=True),
+               "conservation": hazard_files("conservation", conservation_dir, if_present=True)}
     want, tf = prepared_as(tag, areas, hazards), os.path.join(OUT, "TAG.txt")
     if os.path.exists(tf) and open(tf).read().strip() == want:
         print("prepared already:", want); return
@@ -62,7 +65,7 @@ def prepare_release(tag, assets, areas_dir=None, tsunami_dir=None, liquefaction_
 def main():
     tag, assets = newest_release()
     prepare_release(tag, assets, os.environ.get("LANDQ_AREAS_DIR"), os.environ.get("LANDQ_TSUNAMI_DIR"),
-                    os.environ.get("LANDQ_LIQUEFACTION_DIR"))
+                    os.environ.get("LANDQ_LIQUEFACTION_DIR"), os.environ.get("LANDQ_CONSERVATION_DIR"))
     import runpy
     sys.argv = [os.path.join(os.path.dirname(HERE), "server.py")]
     runpy.run_path(sys.argv[0], run_name="__main__")

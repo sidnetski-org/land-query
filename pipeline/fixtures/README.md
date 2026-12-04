@@ -25,3 +25,11 @@
   layer (District_Plan_Decisions_Zones_2025/MapServer/11 "Zones": fields OBJECTID, NAME; the 24 NAME codes the chief
   of staff read on 5 Dec 2026, one feature each, plus one with an empty NAME), written without network access. The
   100 m squares are made up and lie in Pegasus Bay, off the coast, so they fall on no real parcel.
+- `conservation/pcl_westhaven_sample.geojson`: real data, DOC Public Conservation Land (Department of Conservation,
+  CC BY 4.0; "Contains DOC Public Conservation Land data from the Department of Conservation, licensed CC BY 4.0"),
+  from the chief of staff's full copy of 5 Dec 2026 (FeatureServer/0 via arcgis.query_all, outSR 2193,
+  maxAllowableOffset 1). Every record meeting the 10 km window 1559800-1569800 E, 5502200-5512200 N (NZTM2000) around
+  Whanganui Inlet, Golden Bay: 8 records, all five Types (Kahurangi National Park, North-west Nelson Forest Park,
+  four reserves, the Whanganui Inlet marginal strip and the Westhaven wildlife area), properties as read. Outlines
+  reaching past the window are cut to it, and coordinates are rounded to 1 cm; the window is in the file
+  (`window_epsg2193`). Distances are true only for shapes well inside the window.

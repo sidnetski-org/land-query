@@ -77,13 +77,17 @@ function loadValues(key){ if(!values.has(key)) values.set(key, fetch(DATA + `v/$
   return values.get(key); }
 function ramp(t){ const a=hex(css('--lowland')), m=hex(css('--accent')), b=hex(css('--highland'));
   const [p,q,u] = t<.5 ? [a,m,t*2] : [m,b,(t-.5)*2]; return 'rgb(' + p.map((v,i)=>Math.round((v+(q[i]-v)*u)*255)).join(',') + ')'; }
+// a measure group's fixed words (source dates, credit, caveat), shown once in the legend and the panel, never per parcel
+// (meta.group_notes; conservation land, 5 Dec)
+const groupNote = g => (meta.group_notes || {})[g] || '';
+const groupNoteHtml = key => { const c = meta.colours.find(c => c.key === key), n = c ? groupNote(c.group) : ''; return n ? `<div class="note" style="font-size:.78rem;color:var(--muted);margin-top:4px">${esc(n)}</div>` : ''; };
 function legend(){ const L = $('legend');
   if(mode==='c'){ L.innerHTML = `<div class="label">Council</div><div><span style="color:var(--accent)">●</span> Kāpiti Coast &nbsp; <span style="color:var(--highland)">●</span> Porirua &nbsp; <span style="color:var(--lowland)">●</span> Greater Wellington (national index)</div><div class="keys"><span><i style="background:var(--sea)"></i>Sea, lakes and rivers</span><span><i style="background:var(--land);border:1px solid var(--rule)"></i>Land without a parcel</span></div>`; return; }
   const s = SCALES[mode];
   if(s.cat){ L.innerHTML = `<div class="label">${s.label}</div><div class="keys">` + s.cats.map((k, i) => `<span><i style="background:${s.pal[i]}"></i>${k}</span>`).join('') +
-    `<span><i style="background:var(--novalue)"></i>${s.none}</span><span><i style="background:var(--sea)"></i>Sea, lakes and rivers</span><span><i style="background:var(--land);border:1px solid var(--rule)"></i>Roads, railways and other land without a parcel</span></div>`; return; }
+    `<span><i style="background:var(--novalue)"></i>${s.none}</span><span><i style="background:var(--sea)"></i>Sea, lakes and rivers</span><span><i style="background:var(--land);border:1px solid var(--rule)"></i>Roads, railways and other land without a parcel</span></div>` + groupNoteHtml(mode); return; }
   const g = [0,.25,.5,.75,1].map(ramp).join(',');
-  L.innerHTML = `<div class="label">${s.label}</div><div class="bar" style="background:linear-gradient(90deg,${g})"></div><div class="ends"><span>${s.ends[0]}</span><span>${s.ends[1]}</span></div><div class="keys"><span><i style="background:var(--novalue)"></i>No value</span><span><i style="background:var(--sea)"></i>Sea, lakes and rivers (edges approximate, from 1:50,000 maps)</span><span><i style="background:var(--land);border:1px solid var(--rule)"></i>Roads, railways and other land without a parcel</span></div>`; }
+  L.innerHTML = `<div class="label">${s.label}</div><div class="bar" style="background:linear-gradient(90deg,${g})"></div><div class="ends"><span>${s.ends[0]}</span><span>${s.ends[1]}</span></div><div class="keys"><span><i style="background:var(--novalue)"></i>No value</span><span><i style="background:var(--sea)"></i>Sea, lakes and rivers (edges approximate, from 1:50,000 maps)</span><span><i style="background:var(--land);border:1px solid var(--rule)"></i>Roads, railways and other land without a parcel</span></div>` + groupNoteHtml(mode); }
 
 // ---- GL programs
 function prog(vs, fs){ const p = gl.createProgram();
@@ -407,7 +411,7 @@ async function select(hit){ selected = hit; draw(); const det = $('detail');
   // on the map, review finding 7)
   let items = areaItems(r), grp = '';
   for(const c of meta.colours){ const x = r[c.key]; if(x == null) continue;
-    if(c.group !== grp){ grp = c.group; items += `<dt class="grp">${esc(grp)}</dt><dd></dd>`; }
+    if(c.group !== grp){ grp = c.group; const gn = groupNote(grp); items += `<dt class="grp">${esc(grp)}</dt>` + (gn ? `<dd class="note">${esc(gn)}</dd>` : '<dd></dd>'); }
     items += `<dt>${esc(c.label)}</dt><dd>${esc(val(c, x))}</dd>`;
     // what the value refers to: the zone and its plan, or what the council's hazard area is
     const notes = ((meta.notes || {})[c.key] || []).map(f => r[f]).filter(Boolean);

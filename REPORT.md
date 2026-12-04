@@ -1,107 +1,104 @@
-# REPORT: monthly OpenStreetMap refresh of the walking distances (T-135) (worker session, 5 Dec 2026)
+# REPORT: conservation land, review fixes (T-139) (worker session, 5 Dec 2026)
 
-Branch `worker/20261205-0655`, on top of `5fed5f1a`. I wrote a script, a check module, systemd unit copies, tests and
-docs. I had no network, so nothing was downloaded, built for real, installed or released. All of it was tested with
-stand-ins only.
+Branch `worker/20261205-0745`, on top of `worker/20261205-0729` (`d1f48932`). The two changes the chief of staff asked
+for:
+1. a short note on the map, with the fixed sentences once on the page;
+2. the layers item renumbered to T-139.
 
-## What changed
-1. **`site/walk_refresh.sh`** (refresh mode, the default):
-   - **Paths.** It reads the same paths as `publish_full.sh`: `LQ`, `LQ_NATIONAL`, and `LQ_WALK`. OUT is the folder
-     `LQ_WALK` is in, and OUT's parent holds `osm/`. The Python is `$LQ/.venv/bin/python`, as the publish uses.
-   - **Download.** It fetches `…/new-zealand-latest.osm.pbf.md5` first. If that sum equals the one in
-     `osm/new-zealand-latest.osm.pbf.md5` (and `out/walk.json` exists), it says "unchanged … no rebuild" and exits 0.
-     The extract itself is not downloaded in that case. `--force` builds anyway.
-   - **curl settings.** Each file is one plain `curl --fail --location` with `--retry 5 --retry-connrefused`. With
-     no `--retry-delay`, curl waits 1 s, 2 s, 4 s and so on between tries. `--max-time` is 120 s for the md5 and
-     3600 s for the extract.
-   - **User-Agent.** No fetch code in the repo sets one, so I used the generic
-     `walk-refresh/1 (monthly download of the New Zealand extract)`. It has no names or URLs in it. If you want it
-     to carry the project's contact URL, change `UA`.
-   - **Temporary files.** The extract goes into a fresh `land-query-walk/incoming.XXXXXX/`, which is on the same
-     disk so the later rename is cheap. Its md5 is checked against the published sum.
-   - **Build.** `walking.py build` writes into `out.new`. The build's log goes to `land-query-walk/refresh-build.log`,
-     and its last lines go into the failure message.
-   - **Checks.** `pipeline/walk_check.py OLD NEW` compares the new `walk.json` with the one in use:
-     - parcels joined, and parcels within the limit for each measure, may drop at most 5 %;
-     - places per measure may drop at most 10 %;
-     - `shorter_than_straight[m].over_allowed` must be 0 for every measure;
-     - every measure must be present, and the build must name its extract and the licence "ODbL 1.0".
+No network was used, and nothing was fetched, published or installed.
 
-     A first build (no old file) gets only the checks that need no old file.
-   - **Swap.** Only after the checks pass: `out` → `out.prev` (the older `out.prev` is removed first), then
-     `out.new` → `out`. The previous extract and `.md5` are kept as `.prev` hard links, and the new ones are renamed
-     in. A line goes to `land-query-walk/refresh.log`.
-   - **Lock.** The whole run holds `~/.local/state/claude/landquery-publish.lock`, the same lock and file
-     descriptor (9) that `publish_full.sh` uses. If a publish is running, it waits up to `LQ_WALK_LOCK_WAIT`
-     seconds (default 5400) and then fails.
-   - **Priority.** It renices itself to +10 with idle I/O, and the unit sets `Nice=10` and `IOSchedulingClass=idle`
-     as well.
-   - **On failure.** It prints `walking refresh failed: <reason>; the walking distances in use stay as they were
-     (extract …)` and exits 1. With no terminal (under the timer), it adds the same line to `~/work/NEXT.md`, as
-     `national_publish.sh` does. Temporary files and `out.new` are always removed.
-2. **`--release` (opt-in, for the chief of staff; `--release --dry-run` prints the exact command and releases
-   nothing).**
-   - **What it releases.** It takes the publish lock briefly and hard-links (or copies) the three files in use:
-     `parcel_walk.parquet`, `places.parquet` and `walk.json`. It then lets the lock go and runs
-     `gh-sid release create walking-<extract's YYYY-MM>-01 … -R sidnetski/land-query`. The notes give the ODbL 1.0
-     notice and attribution, and the extract date and commit.
-   - **If the tag already exists.** If that release's notes name the same extract, it does nothing. If they name
-     another extract, it refuses.
-   - **Not taken from an earlier process.** The process behind `walking-2026-12-01` is not in the repo. There is no
-     script for it, and its asset list and notes are not recorded. So this follows `national_publish.sh`'s pattern
-     (`gh-sid release view || create`). Please check that the asset list matches what was released on 4 Dec.
-3. **Timer and unit copies** (for the record, like the publish ones): `service/laptop/landquery-walk-refresh.timer`
-   and `.service`.
-4. **Tests.** `site/test_walk_refresh.py` has 10 tests and also runs inside `site/test_site.py`, so the publish's
-   test gate covers it.
-5. **Docs.** I updated the board (T-135), `service/laptop/README.md`, and the walking design note (a "Monthly
-   refresh" section).
+## 1. The map's short note
+**`pipeline/conservation.py`** writes a second column, **`cons_note_map`**, for the map only. The full `cons_note`
+is unchanged and stays in the join file and the query services (`prepare_national.py` takes its columns by name, so
+`cons_note_map` is not served).
 
-## The timer line
-```
-OnCalendar=*-*-02 01:15:00 Pacific/Auckland      (Persistent=true; TimeoutStartSec=3h)
-```
-`systemd-analyze calendar` gives the next run as Sat 2027-01-02 01:15 NZDT. That is the 2nd, so it does not clash
-with tsunami (01:30) or liquefaction (01:45) on the 1st. It finishes in about 10 min, well before the 02:20 publish.
-If a late `Persistent` catch-up overlaps a publish, the lock makes one wait.
+The short forms (`note_map`):
+- **touching:** up to 3 lands, `Name (class), 25%` or `Name (class), touches`, then `; and N more`. For a marginal
+  strip, `. Touches a marginal strip (Name[, …][ and N more]): public access along the water`;
+- **nearest within 5 km:** `Name (class), 1,018 m`;
+- **none within 5 km:** empty (the class says it);
+- a record starting later: `Name (class, in DOC's record from 2027-01-01)`.
+
+**The fixed sentences, once on the page:** `conservation.page_note(record)` gives the layer, its edit date and fetch
+date (or "as of …" for lands kept from an earlier month), the credit, "Indicative boundaries; check with DOC and the
+title", and what a marginal strip is.
+- **Where the dates come from.** `build.json` now keeps the lands' record (`lands`), as `lands.json` held it when the
+  parcels were placed. So the page's dates always belong to the lands the parcels show, even when a refetch has come
+  in since. That is why I read it from `build.json`, not `lands.json`.
+- **`site/build_map.py`.** It joins `cons_note_map` (not `cons_note`) and shows it under the class. It puts the
+  fixed sentences in `meta.json` as `group_notes` ({"Conservation land (DOC)": …}). A join file lacking one of the
+  map's columns (one built before this change) stops the build with "rebuild it". An older `build.json` without
+  the record gives a warning, and the page then names DOC without dates.
+- **`site/map.js`.** It shows the group note under the legend, for the four conservation measures. It also shows it
+  once under the group heading in the side panel. It is read from `meta.json`, never from each parcel's row.
+- **`site/map.html`.** The Sources row now says what a marginal strip is, and that the dates are shown with the
+  measures. The credit was already in the row and in the footer.
+- **Tsunami and liquefaction** repeat their fetch date, credit and caveat in every parcel's note. The page had no
+  per-source date place before this one. As asked, I did not change them.
+
+**`site/check_live.py`** compares what the map shows:
+- the class, distances, share and `cons_note_map` against the file (`LQ_CONSERVATION`);
+- the page's `group_notes` against `page_note` from the `build.json` beside that file.
+
+**Size** (the 2.47M-parcel synthetic run: full DOC layer, the same index as last session, rebuilt with the new code):
+
+| Map note | Mean chars | Total chars | Side-panel JSON |
+| --- | --- | --- | --- |
+| Before (full `cons_note`) | 370.4 | 914.8 M | 922 MB |
+| After (`cons_note_map`) | 33.5 (56.2 where there is one; 1,471,483 of 2,470,000) | 82.8 M | 92 MB |
+
+- **Expected side-panel growth.** The whole layer (the note plus the other four columns, 81 MB) adds **about
+  0.17 GB, not about 1.0 GB**: about +10% on 1.7 GB.
+- **Caveat on the measure.** In the synthetic run, 40% of parcels are past 5 km. Real parcels are closer to
+  conservation land, so allow up to **about 0.22 GB** (every parcel with a note of the mean length).
+- **Other changes.** The longest note is 368 characters (three Mavora Lakes lands, two strips). The join file grows
+  from 44 to 61 MB. Placing takes the same time: 312 s, peak 2.34 GB.
+
+## 2. Renumbering
+The board keeps **T-136** for "First paying customer". "The other top-10 layers" is now **T-139**. I also changed:
+- T-27's "top-10 layers (T-131 to T-136)", which now reads "T-131 to T-135 and T-139";
+- every layers reference in `pipeline/conservation.py`, `test_conservation.py`, `site/build_map.py`, `check_live.py`,
+  `test_site.py` and `publish_full.sh`;
+- the same in `service/` (`catalogue.py`, `landquery.py`, `prepare_national.py`, `test_service.py`, `host/start.py`,
+  `host/Dockerfile`, `laptop/README.md` and `free/publish_free_if_changed.sh`);
+- `SOURCES.md`, the conservation design note, and `docs/research/demand-2026-12-03/licences.md` ("look in LINZ title
+  memorials when building T-136" is the right-of-first-refusal flag of the layers item).
+
+The consents files (`consents.py`, `test_consents.py`, fixtures README, consents proposal, the 4 Dec report) keep
+T-136.
 
 ## How I checked it
-- `site/test_walk_refresh.py`: 10 passed. They use a stand-in HOME, LQ, curl, gh-sid and `walking.py` and cover:
-  - md5 mismatch: refused, last month's files untouched, line added to NEXT.md;
-  - md5 unchanged: only the md5 is downloaded, no build; `--force` builds;
-  - a supermarket count down 12.5 %: refused, old files kept;
-  - a failed build: old files kept, and the error is shown;
-  - a good build: swapped in, `out.prev` and `.pbf.prev` kept, md5 updated, curl flags checked, and a second run
-    is "unchanged";
-  - publish lock held: fails after the wait without downloading anything;
-  - `--release --dry-run`: the tag is `walking-2026-12-01` with the three files and the ODbL notes, and gh-sid is
-    never called;
-  - `walk_check` unit tests, including one that `MEASURES` matches `walking.py`.
-- I broke the script four ways (no md5 check, no lock wait, checks ignored, unchanged-md5 skip removed), and a test
-  failed each time.
-- `site/test_site.py`: 44 passed (34 before, plus these 10). Every `pipeline/test_*.py` passed.
+- `pipeline/test_conservation.py`: **21 passed**. The new test covers:
+  - each short form: four lands with "and 1 more" and the strip line; inside one; 10 m away; none; a later start;
+    unnamed; five strips → three named and "and 2 more";
+  - no credit, caveat, dates, DOC record or strip definition in any map note, and each shorter than the services'
+    note;
+  - the same text from a fresh run (deterministic);
+  - the page note's exact words, with "as of" for kept lands.
 
-## Risks and open points
-- **The ODbL release link on the map gets out of date.** After a refresh, the nightly publish puts the new distances
-  on the map. But `site/map.html` still links `walking-2026-12-01` until someone runs `--release` and edits the link.
-  For the ODbL, the released file should match what the map shows. Either release soon after each refresh, or change
-  the page to link the list of walking releases instead of one tag. I did not change the page; that is for you to
-  decide.
-- **The swap is two renames, not one.** Between them `out` briefly does not exist. Map publishes are locked out,
-  but the free service's publish (run by `publish_if_changed.sh` after the map, outside the lock) is not. That
-  matters only if it runs at that exact moment, and it runs at about 02:20 or later, not 01:15.
-- **The nightly rebuild skips these checks.** `publish_full.sh` still rebuilds the walking file in place, without
-  these checks, whenever the index is newer. That was already the case before this session. It now uses whichever
-  extract was last accepted.
-- **A rejected extract waits a month.** A bad extract is retried only at the next month's run, or by hand with
-  `site/walk_refresh.sh`.
-- The real download, the real build through this script, and the real release have not been run.
+  The real-fixture strip parcel checks its exact short note. The build test checks the new column, no "as of" per
+  parcel, and `build.json`'s `lands` = `lands.json`'s record.
+- `site/test_site.py`: **50 passed**, including:
+  - the join takes `cons_note_map` and never `cons_note`;
+  - an old file without `cons_note_map` stops the build with a reason;
+  - `group_notes` from `build.json` (exact words, none without the file, older `build.json` → None), the map.js
+    hooks, and the Sources row;
+  - check_live fails on: the services' full note shown in place of the short one, a wrong short note, a missing
+    group note, and a stale group note (plus all the earlier cases).
+- `service/test_service.py`: **63 passed**.
+- **Other pipeline tests all pass:** areas 8, consents 32, finish 3, liquefaction 38, measures 5, national 46,
+  review 55, tsunami 22, walking 5, zoning 5. So do free/test_area_worker 6, test_density 4 and test_deploy 6.
+- `service/free/test_free.py` fails the same way on the untouched tree (it needs arguments and a running
+  `wrangler dev`; it is not a unit test).
+- `node --check site/map.js` is clean.
+- I did not run a full map build. It needs the published result branches through `git fetch`, which is network.
 
 ## Needs lead
-- Install the timer on the laptop. Copy the two units to `~/.config/systemd/user/`, then run
-  `systemctl --user daemon-reload && systemctl --user enable --now landquery-walk-refresh.timer`.
-- Optionally, run `site/walk_refresh.sh` by hand once to see it work. It will likely say "unchanged", or build if
-  Geofabrik has a newer extract.
-- Decide how the map page should link the release (see the first risk above).
-- Run `--release` after each refresh: check with `--dry-run` first, and confirm the asset list against
-  `walking-2026-12-01`. Releasing publishes data, so it is outside this session.
+- **`docs/research/2026-12-05-crime-jobs-sources.md` is not in this repository** (no branch here has it), so I could
+  not renumber its "T-136 items 2 and 3" and "(T-136)". Where it lives, those should read T-139, and "T-136 Shovels for
+  NZ" stays.
+- **The first live build** (from last session's list) must place the parcels with this code. A
+  `parcel_conservation.parquet` built before it lacks `cons_note_map`, and the map build stops on it by design. On the
+  laptop no such file exists yet, so the steps in the previous report stand.
+- **After the first full build, check the real growth.** Expected about +0.17 to 0.22 GB of side-panel JSON; also
+  check the file count and the `DETAIL_MAX` splits.

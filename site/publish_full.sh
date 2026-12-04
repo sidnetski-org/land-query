@@ -15,6 +15,7 @@ AREAS=${LQ_AREAS:-$HOME/work/projects/land-query-areas/out/parcel_areas.parquet}
 WALK=${LQ_WALK:-$HOME/work/projects/land-query-walk/out/parcel_walk.parquet}          # T-135 (ODbL); left out if missing
 TSUNAMI=${LQ_TSUNAMI:-$HOME/work/projects/land-query-tsunami/parcel_tsunami.parquet}   # T-134; left out if missing
 LIQ=${LQ_LIQUEFACTION:-$HOME/work/projects/land-query-liquefaction/parcel_liquefaction.parquet}   # T-134; left out if missing
+CONS=${LQ_CONSERVATION:-$HOME/work/projects/land-query-conservation/parcel_conservation.parquet}   # T-139; left out if missing
 OUT=${OUT:-$HOME/work/projects/landquery-build-full}
 PAGES=${PAGES:-$HOME/work/projects/landquery-pages}
 DATA_URL=${LQ_DATA_URL:-https://landquery-data.seal-relay.workers.dev}
@@ -54,6 +55,12 @@ if [ "${1:-}" != --no-build ]; then
     "$LQ/.venv/bin/python" "$LQ/pipeline/liquefaction.py" build "$NAT/index.parquet" "$(dirname "$LIQ")" > "$(dirname "$LIQ")/build.log" 2>&1 \
       || echo "liquefaction rebuild failed ($(dirname "$LIQ")/build.log): the map keeps the last ones"
   fi
+  # the same for conservation land (conservation.py fetch, monthly; a failed read keeps last month's lands "as of" their
+  # date); every parcel in the country, ~10 min, peak under 4 GB
+  if [ -s "$(dirname "$CONS")/lands.parquet" ] && { [ "$NAT/index.parquet" -nt "$CONS" ] || [ "$(dirname "$CONS")/lands.json" -nt "$CONS" ]; }; then
+    "$LQ/.venv/bin/python" "$LQ/pipeline/conservation.py" build "$NAT/index.parquet" "$(dirname "$CONS")" > "$(dirname "$CONS")/build.log" 2>&1 \
+      || echo "conservation land rebuild failed ($(dirname "$CONS")/build.log): the map keeps the last one"
+  fi
   # the build that is live now is kept as OUT.prev: the data host holds only the newest build, so going back means
   # deploying that one's data again (live-check rollback below)
   if [ -s "$OUT/site/BUILD.txt" ] && [ "$(cat "$OUT/site/BUILD.txt")" = "$was_live" ]; then rm -rf "$PREV"; mv "$OUT" "$PREV"; fi
@@ -63,6 +70,7 @@ if [ "${1:-}" != --no-build ]; then
     [ -s "$WALK" ] && export LQ_WALK="$WALK"
     [ -s "$TSUNAMI" ] && export LQ_TSUNAMI="$TSUNAMI"
     [ -s "$LIQ" ] && export LQ_LIQUEFACTION="$LIQ"
+    [ -s "$CONS" ] && export LQ_CONSERVATION="$CONS"
     export LQ_LAYERS="${LQ_LAYERS:-$HOME/work/projects/land-query-layers}"   # water, land and coastline saved once per national index (4 Dec); delete a file there to fetch it again
     # incremental build (4 Dec): places kept from build to build and unchanged pieces linked from the last build;
     # delete this folder to force a full build (the output is byte for byte the same either way)
@@ -106,7 +114,7 @@ done
 [ -n "$live" ] || { echo "pushed, but $SITE_URL does not show build $build after 10 minutes"; exit 1; }
 # end-to-end check of what is live (owner 2026-12-03); on failure the previous page (and so the previous build's data,
 # which deploy.sh keeps) goes back
-if ! ( source "$LQ/.venv/bin/activate"; [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"; [ -s "$WALK" ] && export LQ_WALK="$WALK"; [ -s "$TSUNAMI" ] && export LQ_TSUNAMI="$TSUNAMI"; [ -s "$LIQ" ] && export LQ_LIQUEFACTION="$LIQ"; export LQ_DATA_URL="$DATA_URL"
+if ! ( source "$LQ/.venv/bin/activate"; [ -s "$AREAS" ] && export LQ_AREAS="$AREAS"; [ -s "$WALK" ] && export LQ_WALK="$WALK"; [ -s "$TSUNAMI" ] && export LQ_TSUNAMI="$TSUNAMI"; [ -s "$LIQ" ] && export LQ_LIQUEFACTION="$LIQ"; [ -s "$CONS" ] && export LQ_CONSERVATION="$CONS"; export LQ_DATA_URL="$DATA_URL"
        python3 "$LQ/site/check_live.py" "$OUT/site" "$SITE_URL" ); then
   if [ -n "$was_live" ] && [ "$(cat "$PREV/site/BUILD.txt" 2>/dev/null)" = "$was_live" ] && [ "$(git rev-parse HEAD)" != "$before_page" ]; then   # revert only a page commit this run made
     "$LQ/service/data-worker/deploy.sh" "$PREV/site" \
