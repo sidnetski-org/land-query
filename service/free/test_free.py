@@ -14,11 +14,22 @@ URL = None
 UA = {"user-agent": "land-query-test/1"}   # Cloudflare refuses Python-urllib's own (error 1010) on workers.dev
 
 
+def opened(req):
+    """urlopen with retries on dropped TLS or connections (this network drops some handshakes to Cloudflare); an HTTP
+    error status is an answer, returned as it is."""
+    import ssl, time
+    for i in range(5):
+        try: return urllib.request.urlopen(req, timeout=30)
+        except urllib.error.HTTPError as e: return e
+        except (urllib.error.URLError, ssl.SSLError, ConnectionError, TimeoutError) as e:
+            if i == 4: raise
+            print(f"retry after {type(e).__name__}", file=sys.stderr); time.sleep(2 + 3 * i)
+
+
 def rpc(msg, raw=None, headers=None):
     """(HTTP status, parsed JSON or text) for one POST to /mcp."""
     body = raw if raw is not None else json.dumps(msg).encode()
-    try: r = urllib.request.urlopen(urllib.request.Request(URL, body, {"content-type": "application/json", **UA, **(headers or {})}), timeout=30)
-    except urllib.error.HTTPError as e: r = e
+    r = opened(urllib.request.Request(URL, body, {"content-type": "application/json", **UA, **(headers or {})}))
     text = r.read().decode()
     try: return r.status, json.loads(text)
     except ValueError: return r.status, text
@@ -26,8 +37,7 @@ def rpc(msg, raw=None, headers=None):
 
 def get(path):
     u = urllib.parse.urljoin(URL, path)
-    try: r = urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=30)
-    except urllib.error.HTTPError as e: r = e
+    r = opened(urllib.request.Request(u, headers=UA))
     return r.status, r.read().decode(errors="replace")
 
 
