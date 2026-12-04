@@ -1201,7 +1201,7 @@ def test_the_hosted_service_prepares_with_the_hazard_files_when_present():
     assert "LANDQ_TSUNAMI_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
     assert "LANDQ_LIQUEFACTION_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
 
-# ---- T-136: DOC's public conservation land in the query services ----
+# ---- T-139: DOC's public conservation land in the query services ----
 
 def conservation_dir(index_dir, now="2026-12-05T02:00:00Z"):
     """pipeline/conservation.py's fetch (a made-up marginal strip along parcel 7's east side, a reserve 300 m east of

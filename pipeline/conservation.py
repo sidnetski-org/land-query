@@ -1,4 +1,4 @@
-"""Public conservation land near each parcel (T-136), from DOC's Public Conservation Land layer (CC BY 4.0).
+"""Public conservation land near each parcel (T-139), from DOC's Public Conservation Land layer (CC BY 4.0).
 
 Built like tsunami.py and liquefaction.py: fetch the layer monthly (keep_last.py keeps last month's where a read fails,
 is malformed or shrinks under half), then place every parcel of the national index in a join file.
@@ -22,6 +22,12 @@ Per parcel (every parcel of the index; the layer covers the whole country):
   cons_note     the land(s): DOC's Name, Type, legislation and section (and purpose), every land touching the parcel
                 (marginal strips said so), the distance; the layer's edit date and fetch date, the credit and
                 "indicative boundaries; check with DOC and the title"
+  cons_note_map the map's side panel only (the query services keep cons_note): the same land(s), short. Touching: up to
+                MAP_MOST lands as "Name (class), share" or "Name (class), touches", "and N more", then "Touches a
+                marginal strip (Name): public access along the water"; nearest within CAP: "Name (class), N m"; past
+                CAP: empty (the class says it). The fixed sentences (DOC's edit and fetch dates, the credit, the caveat,
+                what a marginal strip is) go once on the page (page_note, from build.json's record), not per parcel:
+                1.7 GB of side-panel data would grow by about 0.9 GB with the full note (5 Dec)
 
 Usage:
   conservation.py fetch OUT_DIR          # the layer -> OUT_DIR/lands.parquet + OUT_DIR/lands.json; a read that fails,
@@ -46,6 +52,8 @@ MAX_VERTICES = 256  # DOC's outlines are cut into pieces of at most this many po
                     # park does not walk its whole outline (Fiordland has 77,000 points)
 CHUNK = 200_000    # parcels read and placed at a time (memory)
 CAVEAT = "Indicative boundaries; check with DOC and the title"
+MAP_MOST = 3       # lands named in the map's short note (the rest: "and N more")
+STRIP_SHORT = "public access along the water"   # the map's short marginal-strip line; the page says what one is
 LICENCE_TEXT = "Creative Commons Attribution 4.0 International"   # in the layer's description, checked at each fetch
 STRIP_TEXT = ("land along a river, lake or the sea kept for conservation and public access (Conservation Act 1987, "
               "Part 4A)")
@@ -266,12 +274,44 @@ def describe(x):
     return s + (f' (in DOC\'s record from {x["start"]})' if x.get("start") else "")
 
 
-def note_text(r, lands, m, most=5):
-    """The side panel's words for a parcel: the land(s), DOC's record, edit and fetch date, credit and caveat."""
+def source_text(m):
+    """DOC's layer, its edit date and when it was fetched (or "as of" for lands kept from an earlier month)."""
     import keep_last
     stale = keep_last.as_of_text(m)
     when = stale if stale else f'fetched {m["fetched"][:10]}'
-    src = f'{m["note"]} (layer last edited {m["edited"]}), {when}' if m.get("edited") else f'{m["note"]}, {when}'
+    return f'{m["note"]} (layer last edited {m["edited"]}), {when}' if m.get("edited") else f'{m["note"]}, {when}'
+
+
+def page_note(m):
+    """The fixed sentences, once on the map's page (meta.json; the legend and the side panel's group): source and
+    dates, credit, caveat and what a marginal strip is. m: the lands' record (build.json "lands", as lands.json held it
+    when the parcels were placed)."""
+    return f'{source_text(m)}. {m["credit"]}. {CAVEAT}. A marginal strip is {STRIP_TEXT}.'
+
+
+def short(x):
+    """One land for the map: Name (class), with DOC's start date where it is still to come."""
+    return f'{x["name"] or "unnamed"} ({x["cls"]}' + (f', in DOC\'s record from {x["start"]})' if x.get("start") else ")")
+
+
+def note_map(r, lands, most=MAP_MOST):
+    """The map's side panel words for a parcel (see the module's cons_note_map); None past CAP or without a shape."""
+    if r["dist"] is None: return None
+    if r["dist"] == 0:
+        t = sorted(r["touching"].items(), key=lambda kv: (-kv[1], kv[0] != r["land"], kv[0]))
+        s = "; ".join(f'{short(lands[l])}, {p:g}%' if p > 0 else f'{short(lands[l])}, touches' for l, p in t[:most])
+        if len(t) > most: s += f"; and {len(t) - most} more"
+        strips = list(dict.fromkeys(lands[l]["name"] or "unnamed" for l, _ in t if lands[l]["cls"] == STRIP))
+        if strips:
+            s += (f'. Touches a marginal strip ({", ".join(strips[:most])}' + (f" and {len(strips) - most} more" if len(strips) > most else "")
+                  + f"): {STRIP_SHORT}")
+        return s
+    return f'{short(lands[r["land"]])}, {r["dist"]:,.0f} m'
+
+
+def note_text(r, lands, m, most=5):
+    """The query services' words for a parcel: the land(s), DOC's record, edit and fetch date, credit and caveat."""
+    src = source_text(m)
     if r["dist"] is None:
         s = f"No public conservation land within {CAP / 1000:g} km. "
     elif r["dist"] == 0:
@@ -293,7 +333,8 @@ def columns(res, lands, m):
                 cons_name=[lands[r["land"]]["name"] if r["land"] is not None else None for r in res],
                 cons_pct=[r["pct"] for r in res],
                 cons_strip_m=[r["strip"] for r in res],
-                cons_note=[note_text(r, lands, m) if r["pct"] is not None else None for r in res])
+                cons_note=[note_text(r, lands, m) if r["pct"] is not None else None for r in res],
+                cons_note_map=[note_map(r, lands) if r["pct"] is not None else None for r in res])
 
 
 def build(index, out, chunk=CHUNK):
@@ -327,7 +368,7 @@ def build(index, out, chunk=CHUNK):
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 / 1024   # GB (Linux: kB)
     keep_last.replace_together([
         (os.path.join(out, "parcel_conservation.parquet"), lambda p: df.to_parquet(p, compression="zstd")),
-        (os.path.join(out, "build.json"), lambda p: write_json(dict(counts=counts, stale=stale, seconds=round(time.time() - t0),
+        (os.path.join(out, "build.json"), lambda p: write_json(dict(counts=counts, stale=stale, lands=m, seconds=round(time.time() - t0),
             peak_gb=round(peak, 2), **keep_last.placed_record(index, os.path.join(out, "parcel_conservation.parquet.tmp"), meta, len(df))), p))])
     print(json.dumps(counts, indent=1), f"\n{time.time() - t0:.0f} s, peak {peak:.2f} GB")
     if stale: print("STALE (kept from an earlier month):", json.dumps(stale, indent=1))

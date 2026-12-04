@@ -29,9 +29,9 @@ NOT_FILTERABLE = {"nzdep_decile", "mb2023"}
 PARCEL_ONLY = {"nzdep_decile", "mb2023"}   # mb2023 too: joined to NZDep's meshblock table it is the decile (re-review 5 Dec)
 # a hazard's note (T-134): long free text, read with the parcel's class, never a search condition; the class is the
 # condition (liq_class = 'Possible', tsunami_zone in [...]). Returned in parcel answers and search rows alike.
-# T-136: conservation land's note likewise (filter on cons_type, or cons_strip_m = 0 for parcels beside a marginal strip)
+# T-139: conservation land's note likewise (filter on cons_type, or cons_strip_m = 0 for parcels beside a marginal strip)
 NOTE_ONLY = {"tsunami_zone_note": "tsunami_zone", "liq_note": "liq_class", "cons_note": "cons_type"}
-# their provenance entries name each source and its credit (councils for the hazards; DOC for conservation land, T-136)
+# their provenance entries name each source and its credit (councils for the hazards; DOC for conservation land, T-139)
 HAZARD_KEYS = ("tsunami", "liquefaction", "conservation")
 MAX_OFFSET = 100_000
 MAX_BBOX_M = 20_000          # a box at most 20 km across (T-59: promised, now enforced)
@@ -138,7 +138,7 @@ class LandQuery:
             f" {self.credit_heading()}: " + "; ".join(own) + " (see `credits`)." if own else "")
 
     def credit_heading(self):
-        """Which of the joined files the credits cover (T-134 hazards; T-136 conservation land)."""
+        """Which of the joined files the credits cover (T-134 hazards; T-139 conservation land)."""
         names = dict(tsunami="Tsunami zones", liquefaction="liquefaction", conservation="conservation land")
         have = [names[k] for k in HAZARD_KEYS if (self.prov.get(k) or {}).get("sources")]
         s = ", ".join(have[:-1]) + " and " + have[-1] if len(have) > 1 else (have[0] if have else "")

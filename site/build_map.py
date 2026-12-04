@@ -38,6 +38,7 @@ LEVELS = [(2048, 0.5), (16384, 2.0), (65536, 8.0), (262144, 24.0)]
 # every value the map can be coloured by: (column, label, unit, group, scale). Scale: "lin", "sqrt" or "log", over the
 # 2nd to 98th percentile unless FIXED says otherwise. A parcel without the value is drawn grey. Each measure is written
 # once, as data/v/{column}.bin.gz (gzipped; float32 per parcel, in the order of the sorted parcel ids; each shape carries its place), and downloaded only when chosen
+CONS_GROUP = "Conservation land (DOC)"   # T-139: its fixed sentences shown once (group_notes)
 MEASURES = [
     ("area_m2", "Parcel area", "m²", "Size and shape", "log"),
     ("survey_area_m2", "Surveyed area (on the survey plan)", "m²", "Size and shape", "log"),
@@ -91,11 +92,11 @@ MEASURES = [
     # T-134: the councils' liquefaction assessments where published openly (pipeline/liquefaction.py); screening only
     ("liq_class", "Liquefaction vulnerability, council screening (councils publishing it openly; the class covering most of the parcel, over 10%; MBIE/MfE 2017 categories: Possible and Unlikely at Level A (and Auckland's Level B), grades Very low to High above it, Undetermined where the council could not determine it; not site-specific)", "", "Hazards", "cat"),
     ("liq_pct", "Share of the parcel in its liquefaction class (councils publishing it openly)", "%", "Hazards", "lin"),
-    # T-136: DOC's public conservation land, nearest to each parcel (pipeline/conservation.py); indicative boundaries
-    ("cons_type", "Nearest public conservation land, DOC's class (National park, Conservation area, Reserve, Marginal strip, Wildlife area; the one covering most of the parcel where it touches several; indicative boundaries)", "", "Conservation land (DOC)", "cat"),
-    ("cons_dist_m", "Distance to public conservation land (0 where it touches or overlaps the parcel; up to 5 km)", "m", "Conservation land (DOC)", "lin"),
-    ("cons_pct", "Share of the parcel that is public conservation land", "%", "Conservation land (DOC)", "lin"),
-    ("cons_strip_m", "Distance to a marginal strip (land along water kept for conservation and public access; 0 where one touches the parcel; up to 5 km)", "m", "Conservation land (DOC)", "lin"),
+    # T-139: DOC's public conservation land, nearest to each parcel (pipeline/conservation.py); indicative boundaries
+    ("cons_type", "Nearest public conservation land, DOC's class (National park, Conservation area, Reserve, Marginal strip, Wildlife area; the one covering most of the parcel where it touches several; indicative boundaries)", "", CONS_GROUP, "cat"),
+    ("cons_dist_m", "Distance to public conservation land (0 where it touches or overlaps the parcel; up to 5 km)", "m", CONS_GROUP, "lin"),
+    ("cons_pct", "Share of the parcel that is public conservation land", "%", CONS_GROUP, "lin"),
+    ("cons_strip_m", "Distance to a marginal strip (land along water kept for conservation and public access; 0 where one touches the parcel; up to 5 km)", "m", CONS_GROUP, "lin"),
     # T-135: walking distance along OpenStreetMap paths and roads (never straight-line), cut at 10 km; ODbL, credited apart
     ("walk_school_m", "Walk to the nearest school (OpenStreetMap paths and roads)", "m", "Walking distance (OpenStreetMap)", "lin"),
     ("walk_bus_stop_m", "Walk to the nearest bus stop (OpenStreetMap)", "m", "Walking distance (OpenStreetMap)", "lin"),
@@ -163,7 +164,7 @@ COUNCIL_COLS = ["unit_id", "appellation", "parcel_intent", "rep_x", "rep_y"]
 KAPITI_ONLY = []
 # text shown in the panel under a measure: what the zone is and which plan, what the hazard area is (T-38, T-128)
 NOTES = {"zone_class": ["zone", "zone_plan"], "flood_area_pct": ["flood_area"], "coastal_area_pct": ["coastal_area"],
-         "tsunami_zone": ["tsunami_zone_note"], "liq_class": ["liq_note"], "cons_type": ["cons_note"],
+         "tsunami_zone": ["tsunami_zone_note"], "liq_class": ["liq_note"], "cons_type": ["cons_note_map"],
          "walk_school_m": ["walk_school_name"], "walk_bus_stop_m": ["walk_bus_stop_name"], "walk_supermarket_m": ["walk_supermarket_name"],
          "walk_gp_m": ["walk_gp_name"], "walk_park_m": ["walk_park_name"]}
 # LQ_AREAS (T-132): the area ladder's parcel_areas.parquet (pipeline/areas.py), joined to the national index by parcel.
@@ -179,10 +180,13 @@ TSUNAMI_COLS = ["tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note"]
 # LQ_LIQUEFACTION (T-134): pipeline/liquefaction.py's parcel_liquefaction.parquet, joined the same way
 LIQUEFACTION = os.environ.get("LQ_LIQUEFACTION")
 LIQ_COLS = ["liq_class", "liq_pct", "liq_note"]
-# LQ_CONSERVATION (T-136): pipeline/conservation.py's parcel_conservation.parquet, joined the same way (cons_name is in
-# the note; the query services carry it as a column of its own)
+# LQ_CONSERVATION (T-139): pipeline/conservation.py's parcel_conservation.parquet, joined the same way. The map takes
+# the short note (cons_note_map: the land's name, class and share or distance; cons_name is in it); the fixed sentences
+# (DOC's dates, credit, caveat, what a marginal strip is) go once on the page, meta.json "group_notes", from the
+# build.json beside the file. The query services keep the full cons_note (5 Dec: it would add about 0.9 GB to the
+# side panel's 1.7 GB)
 CONSERVATION = os.environ.get("LQ_CONSERVATION")
-CONS_COLS = ["cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note"]
+CONS_COLS = ["cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note_map"]
 WALK_COLS = [f"walk_{m}_{x}" for m in ["school", "bus_stop", "supermarket", "gp", "park"] for x in ("m", "name")] + ["walk_coast_m"]
 NOTE_FIELDS = [f for fs in NOTES.values() for f in fs]
 PANEL_ONLY = [c for c in AREA_COLS if c not in NOTE_FIELDS]   # shown in the panel, not drawn
@@ -264,6 +268,9 @@ def check_joins(nf, joins):
     finding 12, 4 Dec): a file naming a parcel twice would add rows, and area files made from another build of the index
     (areas.json beside them names it, as prepare_national.py checks) would put stale areas on the map. Either stops the build."""
     con = duckdb.connect()
+    for f, cs in joins:   # a file from an older build lacking a column the map takes (cons_note_map, 5 Dec)
+        have = set(con.sql(f"SELECT * FROM '{f}' LIMIT 0").columns); lack = [c for c in cs if c not in have]
+        if lack: sys.exit(f"{f} has no column {', '.join(lack)}: rebuild it with its pipeline step")
     for f, _ in joins:
         n, d = con.sql(f"SELECT count(*), count(DISTINCT parcel_id) FROM '{f}'").fetchall()[0]
         if n != d: sys.exit(f"{f}: {n - d:,} parcel ids appear more than once: the join would add rows")
@@ -279,6 +286,25 @@ def check_joins(nf, joins):
             a, i = meta.get(f"index_{k}"), prov.get(k)
             if a is not None and i is not None and a != i:
                 sys.exit(f"the area files were built from the index {k} {a}, this index is {k} {i}: rebuild them (pipeline/areas.py)")
+
+
+def cons_page_note(f):
+    """The conservation group's fixed sentences, once on the page (meta.json group_notes), from the lands' record in
+    build.json beside parcel_conservation.parquet (as lands.json held it when the parcels were placed, so the dates are
+    those of the lands the parcels show; conservation.page_note). None where build.json has no record."""
+    import conservation
+    b = os.path.join(os.path.dirname(os.path.abspath(f)), "build.json")
+    rec = json.load(open(b)).get("lands") if os.path.exists(b) else None
+    if not rec: print(f"WARNING: {b} has no lands record: the page names DOC without its dates; rebuild with pipeline/conservation.py build"); return None
+    return conservation.page_note(rec)
+
+
+def group_notes():
+    """{measure group: words shown once on the page}, for the joined sources whose fixed sentences are kept out of each
+    parcel's note (conservation land)."""
+    if not (NATIONAL and CONSERVATION): return {}
+    n = cons_page_note(CONSERVATION)
+    return {CONS_GROUP: n} if n else {}
 
 
 def parcels():
@@ -800,7 +826,7 @@ def main():
         V[k] = a
     COAST, WATERS, LAND = outside_layers(bounds)
     meta = dict(origin=ORIGIN, levels=[], measures=["index"], colours=colour_files(V), councils=list(COUNCILS),
-                detail_fields=DETAIL, notes=NOTES, stats=stats, national=bool(NATIONAL), full=FULL,
+                detail_fields=DETAIL, notes=NOTES, group_notes=group_notes(), stats=stats, national=bool(NATIONAL), full=FULL,
                 bounds=bounds, parcels=len(P), land=COAST)
     if NATIONAL: meta["fit"] = [1060000, 4730000, 2100000, 6200000]   # the North, South and Stewart islands
     del V

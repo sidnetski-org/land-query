@@ -11,5 +11,5 @@
 | Māori land spatial dataset | CC BY 4.0 (catalogue) | Confirmed; record last updated 2017, may be stale: look for a newer Pātaka Whenua source | raw/q5-licences.md |
 | NZTA TMS traffic counts | CC BY 4.0 (catalogue) | Confirmed (state highways only) | raw/q5-licences.md |
 | Education Counts school directory, Equity Index | unknown | NOT confirmed: site pages 403/404 to readers; try the directory download page itself, or data.govt.nz catalogue, when building T-135 | — |
-| Treaty right-of-first-refusal land | no dataset found | RFR is a memorial on the title; look in LINZ title memorials when building T-136 | raw/q5-licences.md |
+| Treaty right-of-first-refusal land | no dataset found | RFR is a memorial on the title; look in LINZ title memorials when building T-139 | raw/q5-licences.md |
 | OpenStreetMap | ODbL 1.0: derived distances published as a separate ODbL file (owner OK 2026-12-03) | Decided | raw/q4.md |

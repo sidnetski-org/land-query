@@ -9,7 +9,7 @@
 # and the tsunami and liquefaction columns (T-134), pipeline/tsunami.py's and pipeline/liquefaction.py's folders for it:
 #   -v /path/to/land-query-tsunami:/data/tsunami:ro -e LANDQ_TSUNAMI_DIR=/data/tsunami
 #   -v /path/to/land-query-liquefaction:/data/liquefaction:ro -e LANDQ_LIQUEFACTION_DIR=/data/liquefaction
-# and the conservation land columns (T-136), pipeline/conservation.py's folder for it:
+# and the conservation land columns (T-139), pipeline/conservation.py's folder for it:
 #   -v /path/to/land-query-conservation:/data/conservation:ro -e LANDQ_CONSERVATION_DIR=/data/conservation
 FROM python:3.12-slim
 RUN pip install --no-cache-dir "mcp==2.3.0" duckdb pandas pyarrow shapely requests uvicorn

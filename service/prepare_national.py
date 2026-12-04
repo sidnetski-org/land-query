@@ -17,7 +17,7 @@ parcel_areas.parquet and areas.json. With --areas-if-present (the free service's
 holding neither is skipped with a warning and the service answers without area columns; one of the two alone, or files
 areas.json does not describe or that name another build of the index, still stop the preparation (T-132, 5 Dec).
 
---tsunami DIR, --liquefaction DIR (optional, T-134), --conservation DIR (optional, T-136, pipeline/conservation.py's
+--tsunami DIR, --liquefaction DIR (optional, T-134), --conservation DIR (optional, T-139, pipeline/conservation.py's
 folder: parcel_conservation.parquet, build.json, lands.json; national, so its file must hold every parcel of the index): pipeline/tsunami.py's and pipeline/liquefaction.py's folders
 (parcel_tsunami.parquet or parcel_liquefaction.parquet, build.json, and zones.json or areas.json). Their columns
 (HAZARD_COLS) are joined by parcel id like the area columns, and each becomes a provenance entry (`tsunami`,
@@ -44,7 +44,7 @@ HAZARDS = {
                     cols={"tsunami_zone": "string", "tsunami_zone_pct": "double", "tsunami_zone_note": "string"}),
     "liquefaction": dict(file="parcel_liquefaction.parquet", record="areas.json", builder="pipeline/liquefaction.py", label="liquefaction",
                          cols={"liq_class": "string", "liq_pct": "double", "liq_note": "string"}),
-    # T-136: DOC's public conservation land, joined the same way; one national source (no districts): every parcel of
+    # T-139: DOC's public conservation land, joined the same way; one national source (no districts): every parcel of
     # the index must be in the file
     "conservation": dict(file="parcel_conservation.parquet", record="lands.json", builder="pipeline/conservation.py", label="conservation land",
                          national=True,
@@ -162,7 +162,7 @@ def read_hazard(kind, folder, prov, index_ta):
             sys.exit(f"{f} was placed on the index {k} {a}, this index is {k} {i}: {redo}")
     # ... and holds exactly the index's parcels in the districts its sources cover (an older build.json names no index:
     # this is then the check, and it catches a file of another index whatever build.json says)
-    if h.get("national"):   # one source for the whole country (T-136): every parcel of the index, each from it
+    if h.get("national"):   # one source for the whole country (T-139): every parcel of the index, each from it
         (only,) = live or [None]
         if only is None: sys.exit(f"{folder}/{h['record']} records no source read: {redo}")
         district = NationalSource(only)
@@ -182,7 +182,7 @@ def read_hazard(kind, folder, prov, index_ta):
 
 
 class NationalSource(dict):
-    """{district: source} for a national join file (T-136): every district, the same source."""
+    """{district: source} for a national join file (T-139): every district, the same source."""
     def __init__(self, source): super().__init__(); self.source = source
     def __missing__(self, d): return self.source
 

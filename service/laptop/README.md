@@ -24,7 +24,7 @@ assets, service/data-worker) are built and published from Sid's laptop by `site/
 - The ODbL release of each new file is not automatic: a person runs `site/walk_refresh.sh --release` (look first with
   `--release --dry-run`), then points the release link in `site/map.html` at the new tag.
 
-## The monthly conservation land fetch (T-136)
+## The monthly conservation land fetch (T-139)
 
 - `landquery-conservation-fetch.timer`: the 1st of each month, 01:00 NZ (before the tsunami 01:30 and liquefaction
   01:45 fetches on the 1st, the walking refresh on the 2nd at 01:15, and the 02:20 publish). Runs

@@ -1,12 +1,12 @@
-# Public conservation land near each parcel (T-136, DOC), 5 December 2026
+# Public conservation land near each parcel (T-139, DOC), 5 December 2026
 
 ## Source
 DOC Public Conservation Land (Department of Conservation), ArcGIS FeatureServer/0 at
 services1.arcgis.com/3JjYDyG3oajxU6HO/ArcGIS/rest/services/DOC_Public_Conservation_Land: polygons, EPSG:2193,
 maxRecordCount 1000. Checked by the chief of staff on 5 Dec 2026: 10,953 records, last edited 4 Dec 2026. Licence in
 the layer's description: "This work is licensed under the Creative Commons Attribution 4.0 International License."
-(copyrightText "Department of Conservation"). Credit used on the map page and in every note: "Contains DOC Public
-Conservation Land data from the Department of Conservation, licensed CC BY 4.0".
+(copyrightText "Department of Conservation"). Credit used on the map page (once, with the layer's dates) and in every note of the query services: "Contains DOC
+Public Conservation Land data from the Department of Conservation, licensed CC BY 4.0".
 
 As read (the chief of staff's full copy, 5 Dec): Type MARGINAL_STRIP 4,126, RESERVE 3,601, CONSERVATION_AREA 3,211,
 NATIONAL_PARK 14, WILDLIFE_AREA 1. No record has an End_Date. No Start_Date lies in the future (the latest is 20 May
@@ -46,7 +46,8 @@ are repaired (`hazards.polygonal`). Total area is 87,359 km².
 | `cons_name` | DOC's Name of that land. |
 | `cons_pct` | Share of the parcel that is conservation land (any record, counted once). |
 | `cons_strip_m` | Metres to the nearest marginal strip; 0 where one touches; empty past 5 km. |
-| `cons_note` | DOC's record of the land(s), the layer's edit date and the fetch date, the credit, and "Indicative boundaries; check with DOC and the title". |
+| `cons_note` | DOC's record of the land(s), the layer's edit date and the fetch date, the credit, and "Indicative boundaries; check with DOC and the title". The query services' note. |
+| `cons_note_map` | The map's short note (see "The map's note" below); not served. |
 
 - **Touching.** Touching means within 1 m, which is then a distance of 0. DOC's outlines are read generalised to 1 m
   (maxAllowableOffset 1), and they do not sit exactly on LINZ's boundaries. Without this tolerance, a parcel that
@@ -62,7 +63,7 @@ are repaired (`hazards.polygonal`). Total area is 87,359 km².
   The separate column exists because the query services never take a note as a search condition: without it,
   "parcels beside a marginal strip" could not be searched when the parcel is mostly in a reserve.
 - **The 5 km cap.** Past 5 km a distance says little about a site. Those parcels get `cons_type` "None within 5 km"
-  (a legend class of its own, so the map's side panel still shows the note) and empty distances.
+  (a legend class of its own, which says it on the map) and empty distances.
 
 ## Placing 2.5 million parcels
 - **Cutting outlines into pieces.** DOC's outlines are cut into pieces of at most 256 points: their boxes are halved
@@ -85,9 +86,10 @@ Timing:
 
 ## Where it goes
 - **The map.** The map has a group of its own, "Conservation land (DOC)", with `cons_type` (category: greens; marginal
-  strips the blue of water; none within 5 km the neutral slate), the two distances and the share. The note sits under
-  the class. It is joined from `LQ_CONSERVATION` and checked like the other files, so a parcel listed twice stops the
-  build. The live check compares the new columns.
+  strips the blue of water; none within 5 km the neutral slate), the two distances and the share. The short note
+  (`cons_note_map`, below) sits under the class. It is joined from `LQ_CONSERVATION` and checked like the other files,
+  so a parcel listed twice, or a file without `cons_note_map`, stops the build. The live check compares the new
+  columns, the short note, and the page's group note with the `build.json` beside the file.
 - **The query services.** `prepare_national.py --conservation DIR`. The provenance key is `conservation`, naming DOC
   with its licence, credit and fetch date. The file must hold every parcel of the index, since the source is national.
   `cons_note` is a note to read, never a search condition (filter on `cons_type`, or `cons_strip_m` = 0).
@@ -95,7 +97,37 @@ Timing:
   `publish_if_changed.sh` and `publish_free_if_changed.sh` include the file in their fingerprints, and the conservation
   tests are part of the publish gate.
 
+## The map's note (chief of staff's review, 5 Dec)
+The full note is about 370 characters a parcel. On all 2.47M parcels it would add about 0.9 GB to the map's 1.7 GB
+of side-panel data (4,512 files; the build uses 14,357 of its 20,000-file limit), and more `DETAIL_MAX` splits. So
+the map takes a short note, `cons_note_map`, written by `conservation.py` next to the full one:
+- **touching:** up to three lands, "Name (class), share" or "Name (class), touches", then "and N more"; for a
+  marginal strip, "Touches a marginal strip (Name): public access along the water";
+- **nearest within 5 km:** "Name (class), N m" (the name is nowhere else on the map);
+- **none within 5 km:** no note (the class says it).
+
+A record starting later adds ", in DOC's record from <date>" inside the brackets. The fixed sentences go once on the
+page: the layer's edit date and fetch date (or "as of", for lands kept from an earlier month), the credit, "Indicative
+boundaries; check with DOC and the title", and what a marginal strip is. They come from `conservation.page_note`, built
+from the lands' record that `build.json` keeps (as `lands.json` held it when the parcels were placed). `meta.json`
+carries it as `group_notes`, and `map.js` shows it under the legend and once under the group in the side panel. The
+Sources table says what a marginal strip is. Tsunami and liquefaction still repeat their dates, credit and caveat in
+each parcel's note; they were left as they are.
+
+Measured on the 2.47M-parcel synthetic run (the full DOC layer; half the parcels near conservation land, half anywhere,
+so 40% are past 5 km), as JSON in the side panel (UTF-8, quotes and commas):
+
+| Map note | Mean characters | Total characters | Side-panel JSON |
+| --- | --- | --- | --- |
+| Before: the full `cons_note` | 370.4 | 914.8 M | 922 MB |
+| After: `cons_note_map` | 33.5 (56.2 where there is one) | 82.8 M | 92 MB |
+
+With the other four columns (81 MB), the layer adds about 0.17 GB to the side panel, not 1.0 GB: about +10% on 1.7 GB.
+Real parcels are closer to conservation land than the synthetic half placed anywhere. If every parcel had a note of
+the mean length where there is one, the layer would add about 0.22 GB. The join file grows from 44 MB to 61 MB.
+Placing takes the same time (312 s, peak 2.34 GB).
+
 ## Not done
-- DOC tracks: the other half of the T-136 item.
+- DOC tracks: the other half of the T-139 item.
 - Whether a parcel is itself DOC land in LINZ's titles: the share answers it approximately.
 - A check of a sample against DOC's own map viewer. This needs the network: do it at the first live build.

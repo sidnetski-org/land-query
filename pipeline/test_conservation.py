@@ -1,4 +1,4 @@
-"""Tests for public conservation land per parcel (T-136). Placement on the real DOC fixture (a 10 km window of DOC's
+"""Tests for public conservation land per parcel (T-139). Placement on the real DOC fixture (a 10 km window of DOC's
 layer around Whanganui Inlet, fixtures/conservation) and on made-up boxes; fetches with stand-in readers; no network
 access. Run: python3 test_conservation.py"""
 import json, os, sys, tempfile
@@ -93,6 +93,10 @@ def test_a_parcel_touching_the_marginal_strip_says_so_in_its_strip_distance_and_
     n = cols["cons_note"][0]
     assert "Marginal Strip - Whanganui Inlet (Marginal strip; DOC: MARGINAL_STRIP, CONSERVATION_ACT" in n and "touches the boundary" in n
     assert "Touches a marginal strip (Marginal Strip - Whanganui Inlet): land along a river, lake or the sea kept for conservation and public access" in n
+    # the map's short note (5 Dec): name and class, touches, the short strip line; no DOC record, credit or caveat
+    assert cols["cons_note_map"] == ["Marginal Strip - Whanganui Inlet (Marginal strip), touches; Westhaven (Whanganui Inlet) "
+                                     "Wildlife Management Reserve (Wildlife area), touches. Touches a marginal strip "
+                                     "(Marginal Strip - Whanganui Inlet): public access along the water"], cols["cons_note_map"]
 
 
 def test_the_fixture_placed_in_bulk_names_every_class():
@@ -168,6 +172,57 @@ def test_note_has_the_source_edit_date_credit_and_caveat_and_kept_lands_say_as_o
     assert "as of 2026-12-05" in C.note_text(r, L.lands, m)
 
 
+def test_the_map_note_is_short_without_the_record_credit_or_caveat_and_the_page_note_has_them():
+    """T-139 (5 Dec): the map's side panel takes cons_note_map, short (about 0.9 GB less over 2.47M parcels); the fixed
+    sentences go once on the page (page_note). The query services keep the full cons_note."""
+    L = made_up(feat(box(0, 0, 100, 100), name="Okiwi Reserve", nid=1),
+                feat(box(100, 0, 200, 100), t="MARGINAL_STRIP", name="Okiwi Stream Strip", nid=2),
+                feat(box(0, 100, 100, 200), t="NATIONAL_PARK", name="Kahurangi National Park", nid=3),
+                feat(box(100, 100, 200, 200), t="CONSERVATION_AREA", name=None, nid=4),
+                feat(box(5000, 5000, 5100, 5100), t="WILDLIFE_AREA", name="Far Wildlife", nid=5, start=MS_2027))
+    m = meta()
+    parcels = [box(50, 50, 150, 150),          # in four lands: shares, and 1 more
+               box(10, 10, 20, 20),            # inside the reserve alone
+               box(200, -20, 210, -10),        # 10 m below the strip
+               box(90000, 90000, 90010, 90010),   # nothing within 5 km
+               box(5200, 5000, 5210, 5010),    # nearest: a land whose record starts later
+               box(200, 40, 210, 50)]          # beside the strip alone
+    res = place(parcels, L)
+    notes = C.columns(res, L.lands, m)["cons_note_map"]
+    assert notes[0] == ("Okiwi Stream Strip (Marginal strip), 25%; Okiwi Reserve (Reserve), 25%; Kahurangi National Park "
+                        "(National park), 25%; and 1 more. Touches a marginal strip (Okiwi Stream Strip): public access along the water"), notes[0]
+    assert notes[1] == "Okiwi Reserve (Reserve), 100%"
+    assert notes[2] == "Okiwi Stream Strip (Marginal strip), 10 m"
+    assert notes[3] is None and res[3]["dist"] is None   # none within 5 km: the class says it
+    assert notes[4] == "Far Wildlife (Wildlife area, in DOC's record from 2027-01-01), 100 m"
+    assert notes[5] == "Okiwi Stream Strip (Marginal strip), touches. Touches a marginal strip (Okiwi Stream Strip): public access along the water"
+    assert C.note_map(place([box(150, 150, 160, 160)], L)[0], L.lands) == "unnamed (Conservation area), 100%"
+    full = C.columns(res, L.lands, m)["cons_note"]
+    for short, long in zip(notes, full):   # nothing fixed per parcel; always shorter than the services' note
+        if short is None: continue
+        for fixed in (C.SOURCE["credit"], C.CAVEAT, "fetched", "layer last edited", "DOC Public Conservation Land", C.STRIP_TEXT, "DOC:"):
+            assert fixed not in short, (fixed, short)
+        assert len(short) < len(long)
+    # deterministic: the same lands and parcels in a fresh run give the same text
+    L2 = made_up(*[feat(box(0, 0, 100, 100), name="Okiwi Reserve", nid=1),
+                   feat(box(100, 0, 200, 100), t="MARGINAL_STRIP", name="Okiwi Stream Strip", nid=2),
+                   feat(box(0, 100, 100, 200), t="NATIONAL_PARK", name="Kahurangi National Park", nid=3),
+                   feat(box(100, 100, 200, 200), t="CONSERVATION_AREA", name=None, nid=4),
+                   feat(box(5000, 5000, 5100, 5100), t="WILDLIFE_AREA", name="Far Wildlife", nid=5, start=MS_2027)])
+    assert C.columns(place(parcels, L2), L2.lands, m)["cons_note_map"] == notes
+    # more than three marginal strips: three named, "and N more"
+    S = made_up(*[feat(box(10 * i, 0, 10 * i + 10, 10), t="MARGINAL_STRIP", name=f"S{i}", nid=i + 1) for i in range(5)])
+    n = C.note_map(place([box(0, 0, 50, 10)], S)[0], S.lands)
+    assert n == ("S0 (Marginal strip), 20%; S1 (Marginal strip), 20%; S2 (Marginal strip), 20%; and 2 more. "
+                 "Touches a marginal strip (S0, S1, S2 and 2 more): public access along the water"), n
+    # the page's words, once: source and dates, credit, caveat, what a marginal strip is; "as of" for kept lands
+    p = C.page_note(m)
+    assert p == ("DOC Public Conservation Land (layer last edited 2026-12-04), fetched 2026-12-05. " + C.SOURCE["credit"]
+                 + ". Indicative boundaries; check with DOC and the title. A marginal strip is " + C.STRIP_TEXT + ".")
+    kept = meta(stale=dict(since="2027-01-01T02:00:00Z", last_tried="2027-02-01T02:00:00Z", reason="HTTP 503"))
+    assert "as of 2026-12-05" in C.page_note(kept) and "as of" not in C.note_map(res[1], L.lands)
+
+
 # ---- the monthly fetch keeps last month's lands (keep_last.py) ----
 MONTH1 = [feat(box(0, 0, 100, 100), nid=1), feat(box(200, 0, 300, 100), t="MARGINAL_STRIP", nid=2),
           feat(box(400, 0, 500, 100), t="NATIONAL_PARK", nid=3), feat(box(600, 0, 700, 100), nid=4, end=MS_2026_06)]
@@ -241,7 +296,7 @@ def test_build_writes_every_parcel_in_order_with_the_columns_counts_and_record()
     pd.DataFrame(dict(parcel_id=[5, 1, 3, 2, 4], territorial_authority=["A"] * 5,
                       geometry_wkb=[shapely.to_wkb(g) for g in geoms])).to_parquet(idx)
     df = C.build(idx, d, chunk=2)   # placed two at a time
-    assert list(df.columns) == ["parcel_id", "cons_type", "cons_dist_m", "cons_name", "cons_pct", "cons_strip_m", "cons_note"]
+    assert list(df.columns) == ["parcel_id", "cons_type", "cons_dist_m", "cons_name", "cons_pct", "cons_strip_m", "cons_note", "cons_note_map"]
     df = df.set_index("parcel_id"); assert list(df.index) == [1, 2, 3, 4, 5]
     assert df.loc[5, "cons_type"] == "Reserve" and df.loc[5, "cons_pct"] == 100.0 and df.loc[5, "cons_dist_m"] == 0
     assert df.loc[1, "cons_type"] == "Marginal strip" and df.loc[1, "cons_strip_m"] == 0 and df.loc[1, "cons_pct"] == 0
@@ -251,6 +306,10 @@ def test_build_writes_every_parcel_in_order_with_the_columns_counts_and_record()
     b = json.load(open(os.path.join(d, "build.json")))
     assert b["counts"][K]["parcels"] == 5 and b["counts"][K][C.NONE] == 1 and b["counts"][K]["touching_strip"] == 2 and list(b["stale"]) == [K]
     assert b["parcels"] == 5 and b["sha256"] == keep_last.file_sha256(os.path.join(d, "parcel_conservation.parquet"))
+    assert pd.isna(df.loc[3, "cons_note_map"]) and df.loc[5, "cons_note_map"] == "R (Reserve), 100%"
+    assert all("as of" not in n for n in df["cons_note_map"].dropna())   # kept lands: said once on the page instead
+    lm = json.load(open(os.path.join(d, "lands.json")))[K]
+    assert b["lands"] == lm and "as of 2026-11-05" in C.page_note(b["lands"])   # the page's words from the placed lands
     assert b["sources"] == {K: "2026-11-05T02:00:00Z"} and not [f for f in os.listdir(d) if f.endswith(".tmp")]
 
 

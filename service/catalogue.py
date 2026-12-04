@@ -174,7 +174,7 @@ NATIONAL_COLUMN_SOURCES = [
     # the `tsunami` and `liquefaction` provenance entries, with its licence, credit and fetch date
     (r"tsunami_zone|tsunami_zone_pct|tsunami_zone_note", ["parcels", "tsunami"]),
     (r"liq_class|liq_pct|liq_note", ["parcels", "liquefaction"]),
-    # public conservation land (T-136, prepare_national.py --conservation): DOC's layer, named in the `conservation` entry
+    # public conservation land (T-139, prepare_national.py --conservation): DOC's layer, named in the `conservation` entry
     (r"cons_type|cons_dist_m|cons_name|cons_pct|cons_strip_m|cons_note", ["parcels", "conservation"]),
 ]
 

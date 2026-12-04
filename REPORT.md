@@ -1,175 +1,104 @@
-# REPORT: conservation land nearby, DOC (T-136 layer) (worker session, 5 Dec 2026)
+# REPORT: conservation land, review fixes (T-139) (worker session, 5 Dec 2026)
 
-Branch `worker/20261205-0729`, on top of `faccc008`. I built the layer the way tsunami and liquefaction were built:
-- the fetch keeps last month's lands when a read goes wrong;
-- each parcel is placed in a join file;
-- it is wired into the map, query services, live check, credits and publish scripts;
-- it has tests.
+Branch `worker/20261205-0745`, on top of `worker/20261205-0729` (`d1f48932`). The two changes the chief of staff asked
+for:
+1. a short note on the map, with the fixed sentences once on the page;
+2. the layers item renumbered to T-139.
 
-There was no network, so nothing was fetched live, published or installed. The tests use the chief of staff's copy
-of the layer (`/home/worker/data/pcl-2026-12-05.geojson`) and stand-ins.
+No network was used, and nothing was fetched, published or installed.
 
-## What changed
-- **`pipeline/conservation.py`** (new):
-  - `fetch OUT` writes `lands.parquet` and `lands.json`.
-  - `build INDEX OUT` writes `parcel_conservation.parquet` and `build.json`. `build.json` names the index build, the
-    rows and sha256, and the fetch used, as tsunami and liquefaction do.
-- **The fetch**:
-  - It checks that the layer is polygons and that its description still states CC BY 4.0.
-  - It reads it with outSR 2193 and maxAllowableOffset 1, in pages of 200.
-  - DOC's Type maps to five classes. An unknown Type fails the read.
-  - The following keep last month's lands, marked stale, so every note says "as of" their date (`keep_last`): a
-    failed read, an empty read, a malformed read, a read that no longer states the licence, or a read under half of
-    last month's (by count or area).
-  - With nothing to keep, the fetch fails and writes nothing.
-- **End and start dates**:
-  - A record whose **End_Date has passed** is dropped and counted.
-  - A record whose **Start_Date is still to come** is **kept**, and its note says "in DOC's record from <date>". DOC
-    already lists it as public conservation land; the date lets the reader judge. There are none in today's copy.
+## 1. The map's short note
+**`pipeline/conservation.py`** writes a second column, **`cons_note_map`**, for the map only. The full `cons_note`
+is unchanged and stays in the join file and the query services (`prepare_national.py` takes its columns by name, so
+`cons_note_map` is not served).
 
-### Columns per parcel (every parcel of the national index)
-| Column | What it is | Why |
-| --- | --- | --- |
-| `cons_type` | Class of the nearest land: National park, Conservation area, Reserve, Marginal strip, Wildlife area; **"None within 5 km"** past the cap | A class of its own past the cap, so the map's side panel still shows the note |
-| `cons_dist_m` | Metres from the parcel's boundary; **0 within 1 m** (touching or overlapping); empty past 5 km | DOC's outlines are read generalised to 1 m and do not sit exactly on LINZ's lines |
-| `cons_name` | DOC's Name of that land | |
-| `cons_pct` | Share of the parcel that is conservation land (any record, counted once); slivers under 1 m wide do not count | So a neighbour of a reserve reads 0%, not 0.3% |
-| `cons_strip_m` | **(added)** metres to the nearest marginal strip; 0 = touches one; empty past 5 km | Notes are never search conditions in the services, so without it "parcels beside a marginal strip" could not be searched when the parcel is mostly in a reserve |
-| `cons_note` | See below | |
+The short forms (`note_map`):
+- **touching:** up to 3 lands, `Name (class), 25%` or `Name (class), touches`, then `; and N more`. For a marginal
+  strip, `. Touches a marginal strip (Name[, …][ and N more]): public access along the water`;
+- **nearest within 5 km:** `Name (class), 1,018 m`;
+- **none within 5 km:** empty (the class says it);
+- a record starting later: `Name (class, in DOC's record from 2027-01-01)`.
 
-The note holds:
-- DOC's Name, Type, Legislation and Section (and purpose), for each land touching the parcel (up to five) with its
-  share, or for the nearest land with its distance;
-- for a parcel touching a marginal strip, the words "Touches a marginal strip (<name>): land along a river, lake or
-  the sea kept for conservation and public access (Conservation Act 1987, Part 4A)";
-- "DOC Public Conservation Land (layer last edited <date>), fetched <date>";
-- the credit;
-- "Indicative boundaries; check with DOC and the title."
+**The fixed sentences, once on the page:** `conservation.page_note(record)` gives the layer, its edit date and fetch
+date (or "as of …" for lands kept from an earlier month), the credit, "Indicative boundaries; check with DOC and the
+title", and what a marginal strip is.
+- **Where the dates come from.** `build.json` now keeps the lands' record (`lands`), as `lands.json` held it when the
+  parcels were placed. So the page's dates always belong to the lands the parcels show, even when a refetch has come
+  in since. That is why I read it from `build.json`, not `lands.json`.
+- **`site/build_map.py`.** It joins `cons_note_map` (not `cons_note`) and shows it under the class. It puts the
+  fixed sentences in `meta.json` as `group_notes` ({"Conservation land (DOC)": …}). A join file lacking one of the
+  map's columns (one built before this change) stops the build with "rebuild it". An older `build.json` without
+  the record gives a warning, and the page then names DOC without dates.
+- **`site/map.js`.** It shows the group note under the legend, for the four conservation measures. It also shows it
+  once under the group heading in the side panel. It is read from `meta.json`, never from each parcel's row.
+- **`site/map.html`.** The Sources row now says what a marginal strip is, and that the dates are shown with the
+  measures. The credit was already in the row and in the footer.
+- **Tsunami and liquefaction** repeat their fetch date, credit and caveat in every parcel's note. The page had no
+  per-source date place before this one. As asked, I did not change them.
 
-**Which land names the parcel when several touch it:** the one covering most of it. When none covers any of it (they
-only touch), a marginal strip comes first, then the legend order.
+**`site/check_live.py`** compares what the map shows:
+- the class, distances, share and `cons_note_map` against the file (`LQ_CONSERVATION`);
+- the page's `group_notes` against `page_note` from the `build.json` beside that file.
 
-### Wiring
-- **Map** (`site/build_map.py`):
-  - The layer has its own group, "Conservation land (DOC)": `cons_type` is a category; `cons_dist_m`, `cons_pct` and
-    `cons_strip_m` are lin measures.
-  - Colours: greens for the land classes, marginal strips in water blue, "None within 5 km" in the neutral slate.
-  - The note appears under the class.
-  - The file is joined from `LQ_CONSERVATION` and checked like the others: a parcel listed twice stops the build.
-  - The credit is in the Sources table and the footer of `site/map.html`.
-- **Live check**: `site/check_live.py` compares class, distances (within 0.5 m), share and note with the file.
-- **Publish**:
-  - `publish_full.sh` places the parcels again after a refetch or a new index, and exports `LQ_CONSERVATION` for the
-    build and the live check.
-  - `publish_if_changed.sh` has the file in its fingerprint, and `test_conservation.py` is in its gate.
-  - `publish_free_if_changed.sh` passes `--conservation … --conservation-if-present`, with the file in its
-    fingerprint.
-- **Query services**:
-  - `prepare_national.py --conservation DIR`. The source is national, so the file must hold every parcel of the index.
-  - Provenance key `conservation`, naming DOC with its licence, credit and fetch date.
-  - `cons_note` is NOTE_ONLY: filter on `cons_type` or `cons_strip_m`.
-  - `about` gives the credit.
-  - The host takes `LANDQ_CONSERVATION_DIR` (`start.py`, Dockerfile comment).
-  - The free service's `GET /` text names DOC (`server_text.py` and `worker/src/index.js`, the same words).
-- **Register**: `SOURCES.md` has a register row `conservation` and six column rows; `service/catalogue.py` maps the
-  columns.
-- **Fixture**: `pipeline/fixtures/conservation/pcl_westhaven_sample.geojson` is real data. It holds every record
-  meeting a 10 km window around Whanganui Inlet: 8 records, all five Types, cut to the window, 69 KB. It is described
-  in `pipeline/fixtures/README.md`.
-- **Timer and unit copies**: `service/laptop/landquery-conservation-fetch.timer` and `.service`, plus a section in
-  `service/laptop/README.md`.
-- **Docs**: a design note, `docs/proposals/2026-12-05-conservation-land.md`, and the board (TASKS.md, T-136 layers
-  line).
+**Size** (the 2.47M-parcel synthetic run: full DOC layer, the same index as last session, rebuilt with the new code):
 
-## The timer line
-```
-OnCalendar=*-*-01 01:00:00 Pacific/Auckland      (Persistent=true; TimeoutStartSec=1h; Nice=10, idle I/O)
-```
-`systemd-analyze calendar` gives the next run as Fri 2027-01-01 01:00 NZDT. It does not clash with anything:
-- tsunami (01:30) and liquefaction (01:45) on the 1st;
-- walking on the 2nd at 01:15;
-- the 02:20 publish.
+| Map note | Mean chars | Total chars | Side-panel JSON |
+| --- | --- | --- | --- |
+| Before (full `cons_note`) | 370.4 | 914.8 M | 922 MB |
+| After (`cons_note_map`) | 33.5 (56.2 where there is one; 1,471,483 of 2,470,000) | 82.8 M | 92 MB |
 
-The fetch only writes the lands. The next publish places the parcels (about 5–10 min nationally), as with tsunami and
-liquefaction.
+- **Expected side-panel growth.** The whole layer (the note plus the other four columns, 81 MB) adds **about
+  0.17 GB, not about 1.0 GB**: about +10% on 1.7 GB.
+- **Caveat on the measure.** In the synthetic run, 40% of parcels are past 5 km. Real parcels are closer to
+  conservation land, so allow up to **about 0.22 GB** (every parcel with a note of the mean length).
+- **Other changes.** The longest note is 368 characters (three Mavora Lakes lands, two strips). The join file grows
+  from 44 to 61 MB. Placing takes the same time: 312 s, peak 2.34 GB.
+
+## 2. Renumbering
+The board keeps **T-136** for "First paying customer". "The other top-10 layers" is now **T-139**. I also changed:
+- T-27's "top-10 layers (T-131 to T-136)", which now reads "T-131 to T-135 and T-139";
+- every layers reference in `pipeline/conservation.py`, `test_conservation.py`, `site/build_map.py`, `check_live.py`,
+  `test_site.py` and `publish_full.sh`;
+- the same in `service/` (`catalogue.py`, `landquery.py`, `prepare_national.py`, `test_service.py`, `host/start.py`,
+  `host/Dockerfile`, `laptop/README.md` and `free/publish_free_if_changed.sh`);
+- `SOURCES.md`, the conservation design note, and `docs/research/demand-2026-12-03/licences.md` ("look in LINZ title
+  memorials when building T-136" is the right-of-first-refusal flag of the layers item).
+
+The consents files (`consents.py`, `test_consents.py`, fixtures README, consents proposal, the 4 Dec report) keep
+T-136.
 
 ## How I checked it
-**Tests:**
-- `pipeline/test_conservation.py`: 20 passed. They cover:
-  - fetch fails → last month's kept, stale since the first failure;
-  - shrink under half → kept; a changed but valid read → taken;
-  - unknown Type → kept, and fails `features_to_lands` loudly;
-  - empty read → kept; a first fetch failing → nothing written;
-  - ended record dropped; a future start kept and noted;
-  - touching (and within 0.8 m) = 0, while 1.5 m → 2 m;
-  - overlap share, with two overlapping lands counted once and a 0.4 m sliver → 0%;
-  - which land names the parcel; touching-only puts a marginal strip first;
-  - cap: 4,999 m kept, 5,001 m → "None within 5 km" with empty distances;
-  - cutting outlines into pieces gives the same distances and shares as whole outlines;
-  - the note's source, edit date, credit, caveat and "as of";
-  - the build writes every parcel in parcel order, from chunks of 2;
-  - the build refuses a lands file and record of different fetches;
-  - the register rows.
+- `pipeline/test_conservation.py`: **21 passed**. The new test covers:
+  - each short form: four lands with "and 1 more" and the strip line; inside one; 10 m away; none; a later start;
+    unnamed; five strips → three named and "and 2 more";
+  - no credit, caveat, dates, DOC record or strip definition in any map note, and each shorter than the services'
+    note;
+  - the same text from a fresh run (deterministic);
+  - the page note's exact words, with "as of" for kept lands.
 
-  On the real fixture: all five classes named; a parcel inside Kahurangi = 100%; a parcel beside the Whanganui Inlet
-  strip gets distance 0, strip 0, share 0 and the marginal-strip sentence.
-- `site/test_site.py`: 48 passed, including the new tests for:
-  - the map join and colours;
-  - a parcel listed twice stopping the build;
-  - the DOC credit in the Sources table and the footer;
-  - the publish placing parcels again after a refetch or a new index;
-  - the fingerprint and the missing-file case;
-  - check_live comparing the new columns: wrong class, a distance 2 m out, a missing value, wrong share and wrong
-    note each fail.
-- `service/test_service.py`: 63 passed. I changed one existing test, which assumed every NOTE_ONLY column is a hazard
-  column. New tests cover:
-  - columns served and searchable (`cons_strip_m = 0`), the note refused as a condition, provenance and credits;
-  - a file missing an index parcel, a parcel twice, or a refetch since placing, each refused;
-  - the CLI, the free publish (fingerprint, skip with a warning) and the host.
-- **All other pipeline tests pass**: areas, consents, finish, liquefaction, measures, national, review, tsunami,
-  walking, zoning. So do the free service's test_area_worker, test_density and test_deploy.
-- `service/free/test_free.py` is not a unit test. It compares against a running `wrangler dev`, needs arguments, and
-  fails the same way on the untouched tree.
-
-**Performance:** the full DOC layer (10,953 records through the real fetch path with a stand-in reader) with synthetic
-parcels (15–60 m boxes, half within a few km of conservation land, half anywhere in New Zealand's box):
-
-| Run | Time | Peak RAM |
-| --- | --- | --- |
-| Fixture window (3,600-parcel grid) | under 1 s | — |
-| 250,000 parcels | 40 s build (10 s cutting 18,110 pieces) | 1.04 GB |
-| **2,470,000 parcels** | **316 s build, 5 min 38 s with the fetch** | **2.99 GB** (time -v: 3.16 GB) |
-
-Real parcels have more points than boxes, so allow **about 5–10 min and under 4 GB** nationally. That is well under
-the map build's 10.2 GB. It runs before the map build, not during it.
-
-**Size:** the mean note is about 370 characters. Every parcel has one, so the map's side-panel JSON grows by about
-0.9 GB before compression. It compresses well, since most of the text repeats. See "needs lead".
-
-## Commands for the chief of staff: first live fetch and build (on the laptop)
-```bash
-cd ~/work/projects/land-query && git fetch && git checkout main && git merge --ff-only <this branch merged>
-mkdir -p ~/work/projects/land-query-conservation
-.venv/bin/python pipeline/test_conservation.py
-.venv/bin/python pipeline/conservation.py fetch ~/work/projects/land-query-conservation        # a few minutes; prints counts
-cat ~/work/projects/land-query-conservation/lands.json     # expect 10,953 lands, edited 2026-12-04, ended 0
-nice .venv/bin/python pipeline/conservation.py build ~/work/projects/land-query-national/index.parquet ~/work/projects/land-query-conservation \
-  > ~/work/projects/land-query-conservation/build.log 2>&1   # ~5-10 min; build.json: counts, seconds, peak_gb
-# then the timer (copies in service/laptop/):
-cp service/laptop/landquery-conservation-fetch.{timer,service} ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now landquery-conservation-fetch.timer
-```
-After that, the next `site/publish_if_changed.sh` picks the file up through its fingerprint, and
-`publish_free_if_changed.sh` adds the service columns. Before publishing, compare about 10 parcels against DOC's own
-map. This is a network step I could not do. Check a parcel beside a river marginal strip, one inside a national park
-and one about 1 km from a reserve.
+  The real-fixture strip parcel checks its exact short note. The build test checks the new column, no "as of" per
+  parcel, and `build.json`'s `lands` = `lands.json`'s record.
+- `site/test_site.py`: **50 passed**, including:
+  - the join takes `cons_note_map` and never `cons_note`;
+  - an old file without `cons_note_map` stops the build with a reason;
+  - `group_notes` from `build.json` (exact words, none without the file, older `build.json` → None), the map.js
+    hooks, and the Sources row;
+  - check_live fails on: the services' full note shown in place of the short one, a wrong short note, a missing
+    group note, and a stale group note (plus all the earlier cases).
+- `service/test_service.py`: **63 passed**.
+- **Other pipeline tests all pass:** areas 8, consents 32, finish 3, liquefaction 38, measures 5, national 46,
+  review 55, tsunami 22, walking 5, zoning 5. So do free/test_area_worker 6, test_density 4 and test_deploy 6.
+- `service/free/test_free.py` fails the same way on the untouched tree (it needs arguments and a running
+  `wrangler dev`; it is not a unit test).
+- `node --check site/map.js` is clean.
+- I did not run a full map build. It needs the published result branches through `git fetch`, which is network.
 
 ## Needs lead
-- **Two T-136s on the board.** "First paying customer" (Next, line 37) and "The other top-10 layers" (line 43) share
-  the ID. I recorded this work on the layers line. Please renumber one.
-- **The first live fetch, build, timer install and publish** are above; they need the network and the laptop.
-- **Map size.** The note adds about 0.9 GB of side-panel JSON before compression across 2.47M parcels. The file count
-  limit (20,000 files) and `DETAIL_MAX` splitting should be watched at the first full build. If it is too much, the
-  note could drop the fixed sentences (credit, caveat) on the map only, since the page carries them, and keep them in
-  the services. I did not do that, because the brief asked for the credit in the note.
-- **DOC tracks**, the other half of the item, were not started.
+- **`docs/research/2026-12-05-crime-jobs-sources.md` is not in this repository** (no branch here has it), so I could
+  not renumber its "T-136 items 2 and 3" and "(T-136)". Where it lives, those should read T-139, and "T-136 Shovels for
+  NZ" stays.
+- **The first live build** (from last session's list) must place the parcels with this code. A
+  `parcel_conservation.parquet` built before it lacks `cons_note_map`, and the map build stops on it by design. On the
+  laptop no such file exists yet, so the steps in the previous report stand.
+- **After the first full build, check the real growth.** Expected about +0.17 to 0.22 GB of side-panel JSON; also
+  check the file count and the `DETAIL_MAX` splits.

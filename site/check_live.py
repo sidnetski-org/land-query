@@ -10,8 +10,9 @@ SITE_DIR is the build just published (OUT/site). Checks, against what is live:
      (regression: 2026-12-03 Porirua parcels lost their SA2 and town); walking distances equal
      pipeline/walking.py's parquet (LQ_WALK); tsunami zones and liquefaction classes, shares and notes equal
      pipeline/tsunami.py's and pipeline/liquefaction.py's parquet files (LQ_TSUNAMI, LQ_LIQUEFACTION; T-134), and
-     conservation land's class, distances, share and note pipeline/conservation.py's (LQ_CONSERVATION; T-136), a
-     parcel missing from the file being empty.
+     conservation land's class, distances, share and the map's short note (cons_note_map, what the panel shows)
+     pipeline/conservation.py's (LQ_CONSERVATION; T-139), a parcel missing from the file being empty; and the page's
+     conservation group note (meta.json group_notes) is the one the build.json beside that file gives.
 Prints each failure and exits 1 on any; publish_full.sh then puts the previous page back.
 Fetches use curl (the data worker refuses Python's default client), retrying any error: about 4% of TLS handshakes
 to Cloudflare drop on this network (curl exit 35), which made the first live check fail a good build (3 Dec)."""
@@ -22,8 +23,9 @@ N_RANDOM = 5
 # T-134: the hazard join files (site/publish_full.sh exports both), their columns as the map's detail rows hold them
 HAZARD_FILES = [("LQ_TSUNAMI", "tsunami", ["tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note"]),
                 ("LQ_LIQUEFACTION", "liquefaction", ["liq_class", "liq_pct", "liq_note"]),
-                # T-136: conservation land (every parcel in the country; publish_full.sh exports LQ_CONSERVATION)
-                ("LQ_CONSERVATION", "conservation land", ["cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note"])]
+                # T-139: conservation land (every parcel in the country; publish_full.sh exports LQ_CONSERVATION); the map
+                # shows the short note, cons_note_map (the full cons_note is the query services')
+                ("LQ_CONSERVATION", "conservation land", ["cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note_map"])]
 
 
 def hazard_refs(cols, sample):
@@ -45,7 +47,7 @@ def hazard_refs(cols, sample):
 def same_hazard(c, g, w):
     """A live value against the file's: shares within the map's rounding (0.1), classes and notes exactly."""
     if c.endswith("_pct"): return (g is None) == (w is None) and (g is None or abs(g - w) <= 0.051)
-    if c.endswith("_m"): return (g is None) == (w is None) and (g is None or abs(g - w) <= 0.5)   # metres (T-136), as walking's
+    if c.endswith("_m"): return (g is None) == (w is None) and (g is None or abs(g - w) <= 0.5)   # metres (T-139), as walking's
     return g == w
 
 
@@ -73,6 +75,15 @@ def main(site, site_url="https://landquery.sidnetski.com"):
             if live != open(os.path.join(site, "data", name), "rb").read(): fails.append(f"{name}: live copy differs from the build's")
         except Exception as e: fails.append(f"{name}: {e}")
     cols = meta["detail_fields"]
+    cons = os.environ.get("LQ_CONSERVATION")   # T-139: the conservation group's words, once on the page, from build.json
+    if cons and os.path.exists(cons) and "cons_note_map" in cols:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pipeline"))
+        import conservation
+        b = os.path.join(os.path.dirname(os.path.abspath(cons)), "build.json")
+        rec = json.load(open(b)).get("lands") if os.path.exists(b) else None
+        want = conservation.page_note(rec) if rec else None
+        got = (meta.get("group_notes") or {}).get("Conservation land (DOC)")
+        if got != want: fails.append(f"conservation group note on the page {got!r}, build.json gives {want!r}")
 
     # where each parcel's detail row lives in this build
     ddir = os.path.join(site, "data", "detail"); where = {}

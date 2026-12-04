@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild and redeploy the free query service (service/free) when what it is built from has changed: the national
-# index's run, the area ladder's files, the tsunami and liquefaction parcel files (T-134), the conservation land file (T-136), or the service's own code. Run by site/publish_if_changed.sh after the map
+# index's run, the area ladder's files, the tsunami and liquefaction parcel files (T-134), the conservation land file (T-139), or the service's own code. Run by site/publish_if_changed.sh after the map
 # (so a failure here never holds the map back; it fails the unit, which health-check.py reports).
 # Gates: deploy.sh's local comparison with landquery.py, then its live check (a failed live check rolls back).
 set -euo pipefail

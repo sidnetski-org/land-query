@@ -8,7 +8,7 @@ without them and says so; one alone, or files of another index build, stop the s
 LANDQ_TSUNAMI_DIR, LANDQ_LIQUEFACTION_DIR (optional, T-134): pipeline/tsunami.py's and pipeline/liquefaction.py's
 folders for that index (parcel file, build.json, zones.json or areas.json), taken the same way: all three joined, none
 skipped with a warning, a set cut short or parcel files stale against their fetch or the index stop the start.
-LANDQ_CONSERVATION_DIR (optional, T-136): pipeline/conservation.py's folder (parcel_conservation.parquet, build.json,
+LANDQ_CONSERVATION_DIR (optional, T-139): pipeline/conservation.py's folder (parcel_conservation.parquet, build.json,
 lands.json), taken the same way.
 """
 import hashlib, json, os, sys, urllib.request
