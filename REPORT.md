@@ -1,68 +1,107 @@
-# REPORT: Auckland liquefaction enabled (T-134) (worker session, 5 Dec 2026)
+# REPORT: monthly OpenStreetMap refresh of the walking distances (T-135) (worker session, 5 Dec 2026)
 
-Branch `worker/20261205-0628`, on top of `148539a8`. Code, tests, fixture, register, map page and board. I had no
-network, so the real layer was not read; everything below rests on the chief of staff's reading of it and of the
-licence (5 Dec). The brief also repeated the `hazards-prev` goal (national.yml). That is already on main (upload and
-download of `hazards-prev` are in `.github/workflows/national.yml`), so I did nothing more on it.
+Branch `worker/20261205-0655`, on top of `5fed5f1a`. I wrote a script, a check module, systemd unit copies, tests and
+docs. I had no network, so nothing was downloaded, built for real, installed or released. All of it was tested with
+stand-ins only.
 
 ## What changed
-1. **Auckland enabled** in `pipeline/liquefaction.py` `SOURCES`: `enabled=True`, `field="Vulnerability"`, no date
-   field, level per polygon from `LiquefactionAssessmentLevel` (`"A"`, `"B"`, `"C"` named as for Christchurch; any
-   other value fails the source, as an unknown label does). District `Auckland`: the index's `territorial_authority`
-   for Auckland (the national review of 9 Nov counted 12,671 Pukekohe-tile parcels as "Auckland"); a test builds an
-   index with "Auckland", "Auckland Council" and "Auckland City" and only "Auckland" is placed.
-2. **RecordStatus "Current" only, done both ways.** A new optional `keep={field: [values]}` on a source is sent as
-   the query's where clause (`where_clause()` gives `RecordStatus IN ('Current')`; sources without `keep` still send
-   `1=1`). `features_to_areas` also checks it on every feature, so a server that ignores the clause changes nothing,
-   and a layer without the field fails the source. Dropped polygons are not counted in `areas.json`.
-3. **Labels.** In `national_class`, the one-word labels "Possible" and "Unlikely" map to the same classes as "damage
-   is possible/unlikely". "Very Low" and "Low" already mapped. Only exact one-word matches count ("Possibly" is still
-   unknown).
-4. **"Undetermined" is a new class**, last in `ORDER` (least severe in a tie), so it is never Unlikely, Outside or
-   Water. A parcel mostly in Undetermined is "Undetermined"; a 50/50 tie with Unlikely goes to Unlikely. It is
-   searchable like the other classes, because `liq_class` is a plain string condition. Where it is known:
-   - the map: `CATS["liq_class"]` (it comes before Outside, and the test checks it still equals `ORDER + [NONE]`), a
-     neutral warm grey `#c8c2b4` in `CAT_PAL`, and the measure's label. That makes 8 classes, which is the most the
-     page's shader holds (`pal[8]`);
-   - the free Worker's meta and both services: these take the column meanings from SOURCES.md, which now names
-     Undetermined in the `liquefaction` register row and the `liq_class` column row.
-5. **Register (SOURCES.md).** Auckland is now part of the `liquefaction` row: the layer, fields, RecordStatus
-   filter, "date not stated", the licence wording and the chief of staff's check (the on-supply restriction covers
-   only third-party, sensitive or draft data), and the credit. The `liq_auckland` row (registered but off) is
-   removed. The column meanings of `liq_class` and `liq_note` gain Auckland and Undetermined. The comment above the
-   source in `liquefaction.py` now records the licence check and says that the T-35 zoning question stays open.
-6. **Map page** (`site/map.html`): the Sources row and the footer carry "Contains data from Auckland Council, licensed
-   under CC BY 4.0". `site/build_map.py` changed only in CATS, CAT_PAL and the liq_class label (point 4). The goal
-   needed that, but the earlier block in the brief said not to touch build_map.py: see Needs lead.
-7. **Fixture** `pipeline/fixtures/liquefaction/auckland_sample.geojson` and `auckland_layer.json` are hand-made with
-   the exact field names and the five Vulnerability values, all Level "B" and "Current". The squares are made up and
-   meant to sit in the Hauraki Gulf. The fields whose values were not read are left null. Described in
-   `pipeline/fixtures/README.md`.
-8. **Board**: T-134 in TASKS.md now says Auckland is enabled.
+1. **`site/walk_refresh.sh`** (refresh mode, the default):
+   - **Paths.** It reads the same paths as `publish_full.sh`: `LQ`, `LQ_NATIONAL`, and `LQ_WALK`. OUT is the folder
+     `LQ_WALK` is in, and OUT's parent holds `osm/`. The Python is `$LQ/.venv/bin/python`, as the publish uses.
+   - **Download.** It fetches `…/new-zealand-latest.osm.pbf.md5` first. If that sum equals the one in
+     `osm/new-zealand-latest.osm.pbf.md5` (and `out/walk.json` exists), it says "unchanged … no rebuild" and exits 0.
+     The extract itself is not downloaded in that case. `--force` builds anyway.
+   - **curl settings.** Each file is one plain `curl --fail --location` with `--retry 5 --retry-connrefused`. With
+     no `--retry-delay`, curl waits 1 s, 2 s, 4 s and so on between tries. `--max-time` is 120 s for the md5 and
+     3600 s for the extract.
+   - **User-Agent.** No fetch code in the repo sets one, so I used the generic
+     `walk-refresh/1 (monthly download of the New Zealand extract)`. It has no names or URLs in it. If you want it
+     to carry the project's contact URL, change `UA`.
+   - **Temporary files.** The extract goes into a fresh `land-query-walk/incoming.XXXXXX/`, which is on the same
+     disk so the later rename is cheap. Its md5 is checked against the published sum.
+   - **Build.** `walking.py build` writes into `out.new`. The build's log goes to `land-query-walk/refresh-build.log`,
+     and its last lines go into the failure message.
+   - **Checks.** `pipeline/walk_check.py OLD NEW` compares the new `walk.json` with the one in use:
+     - parcels joined, and parcels within the limit for each measure, may drop at most 5 %;
+     - places per measure may drop at most 10 %;
+     - `shorter_than_straight[m].over_allowed` must be 0 for every measure;
+     - every measure must be present, and the build must name its extract and the licence "ODbL 1.0".
+
+     A first build (no old file) gets only the checks that need no old file.
+   - **Swap.** Only after the checks pass: `out` → `out.prev` (the older `out.prev` is removed first), then
+     `out.new` → `out`. The previous extract and `.md5` are kept as `.prev` hard links, and the new ones are renamed
+     in. A line goes to `land-query-walk/refresh.log`.
+   - **Lock.** The whole run holds `~/.local/state/claude/landquery-publish.lock`, the same lock and file
+     descriptor (9) that `publish_full.sh` uses. If a publish is running, it waits up to `LQ_WALK_LOCK_WAIT`
+     seconds (default 5400) and then fails.
+   - **Priority.** It renices itself to +10 with idle I/O, and the unit sets `Nice=10` and `IOSchedulingClass=idle`
+     as well.
+   - **On failure.** It prints `walking refresh failed: <reason>; the walking distances in use stay as they were
+     (extract …)` and exits 1. With no terminal (under the timer), it adds the same line to `~/work/NEXT.md`, as
+     `national_publish.sh` does. Temporary files and `out.new` are always removed.
+2. **`--release` (opt-in, for the chief of staff; `--release --dry-run` prints the exact command and releases
+   nothing).**
+   - **What it releases.** It takes the publish lock briefly and hard-links (or copies) the three files in use:
+     `parcel_walk.parquet`, `places.parquet` and `walk.json`. It then lets the lock go and runs
+     `gh-sid release create walking-<extract's YYYY-MM>-01 … -R sidnetski/land-query`. The notes give the ODbL 1.0
+     notice and attribution, and the extract date and commit.
+   - **If the tag already exists.** If that release's notes name the same extract, it does nothing. If they name
+     another extract, it refuses.
+   - **Not taken from an earlier process.** The process behind `walking-2026-12-01` is not in the repo. There is no
+     script for it, and its asset list and notes are not recorded. So this follows `national_publish.sh`'s pattern
+     (`gh-sid release view || create`). Please check that the asset list matches what was released on 4 Dec.
+3. **Timer and unit copies** (for the record, like the publish ones): `service/laptop/landquery-walk-refresh.timer`
+   and `.service`.
+4. **Tests.** `site/test_walk_refresh.py` has 10 tests and also runs inside `site/test_site.py`, so the publish's
+   test gate covers it.
+5. **Docs.** I updated the board (T-135), `service/laptop/README.md`, and the walking design note (a "Monthly
+   refresh" section).
+
+## The timer line
+```
+OnCalendar=*-*-02 01:15:00 Pacific/Auckland      (Persistent=true; TimeoutStartSec=3h)
+```
+`systemd-analyze calendar` gives the next run as Sat 2027-01-02 01:15 NZDT. That is the 2nd, so it does not clash
+with tsunami (01:30) or liquefaction (01:45) on the 1st. It finishes in about 10 min, well before the 02:20 publish.
+If a late `Persistent` catch-up overlaps a publish, the lock makes one wait.
 
 ## How I checked it
-- `pipeline/`: 227 passed. `test_liquefaction.py` gained 8 Auckland tests: config and fields against the fixture;
-  district name; short labels; Undetermined (own class, tie order, note); the RecordStatus filter (where clause sent by
-  `read_source` via a stand-in `arcgis`, the second filter on reading, missing field); unknown label or level; and
-  fetch+build with all three councils. The Tasman and Christchurch class counts and notes are unchanged. Existing tests
-  that used "Undetermined" as an example of an unknown label now use "Not assessed".
-- `service/test_service.py`: 60 passed, including a new end-to-end test: an Undetermined parcel goes through fetch,
-  build and prepare, is served, `= "Undetermined"` finds it, `in ["Unlikely", "Very low"]` does not, and the meaning
-  names it.
-- `site/test_site.py`: 34 passed (it checks the Undetermined key's position and neutral colour, and the Auckland
-  credit in the Sources section and footer). `service/free`: 16 passed.
-
-## When this reaches the map
-At the next liquefaction fetch on the laptop (`liquefaction.py fetch`) Auckland is read for the first time; the map
-picks it up at the next publish. If the field or a value differs from the reading of 5 Dec, Auckland alone fails
-(nothing to keep yet) and Tasman and Christchurch go on.
+- `site/test_walk_refresh.py`: 10 passed. They use a stand-in HOME, LQ, curl, gh-sid and `walking.py` and cover:
+  - md5 mismatch: refused, last month's files untouched, line added to NEXT.md;
+  - md5 unchanged: only the md5 is downloaded, no build; `--force` builds;
+  - a supermarket count down 12.5 %: refused, old files kept;
+  - a failed build: old files kept, and the error is shown;
+  - a good build: swapped in, `out.prev` and `.pbf.prev` kept, md5 updated, curl flags checked, and a second run
+    is "unchanged";
+  - publish lock held: fails after the wait without downloading anything;
+  - `--release --dry-run`: the tag is `walking-2026-12-01` with the three files and the ODbL notes, and gh-sid is
+    never called;
+  - `walk_check` unit tests, including one that `MEASURES` matches `walking.py`.
+- I broke the script four ways (no md5 check, no lock wait, checks ignored, unchanged-md5 skip removed), and a test
+  failed each time.
+- `site/test_site.py`: 44 passed (34 before, plus these 10). Every `pipeline/test_*.py` passed.
 
 ## Risks and open points
-- The layer has not been read by code. With page size 100 it takes 12 pages for 1,172 polygons.
-- Undetermined coverage across Auckland is unknown. If it is large, many Auckland parcels will show "Undetermined",
-  which is correct but may look like a gap.
+- **The ODbL release link on the map gets out of date.** After a refresh, the nightly publish puts the new distances
+  on the map. But `site/map.html` still links `walking-2026-12-01` until someone runs `--release` and edits the link.
+  For the ODbL, the released file should match what the map shows. Either release soon after each refresh, or change
+  the page to link the list of walking releases instead of one tag. I did not change the page; that is for you to
+  decide.
+- **The swap is two renames, not one.** Between them `out` briefly does not exist. Map publishes are locked out,
+  but the free service's publish (run by `publish_if_changed.sh` after the map, outside the lock) is not. That
+  matters only if it runs at that exact moment, and it runs at about 02:20 or later, not 01:15.
+- **The nightly rebuild skips these checks.** `publish_full.sh` still rebuilds the walking file in place, without
+  these checks, whenever the index is newer. That was already the case before this session. It now uses whichever
+  extract was last accepted.
+- **A rejected extract waits a month.** A bad extract is retried only at the next month's run, or by hand with
+  `site/walk_refresh.sh`.
+- The real download, the real build through this script, and the real release have not been run.
 
 ## Needs lead
-- **build_map.py**: the earlier (hazards-prev) block of the brief said not to touch it; this goal requires the map's
-  category list, so I changed only CATS, CAT_PAL and one label there. Please confirm that is fine.
-- Running the first fetch for Auckland and publishing the map (outside this session: network, deploy).
+- Install the timer on the laptop. Copy the two units to `~/.config/systemd/user/`, then run
+  `systemctl --user daemon-reload && systemctl --user enable --now landquery-walk-refresh.timer`.
+- Optionally, run `site/walk_refresh.sh` by hand once to see it work. It will likely say "unchanged", or build if
+  Geofabrik has a newer extract.
+- Decide how the map page should link the release (see the first risk above).
+- Run `--release` after each refresh: check with `--dry-run` first, and confirm the asset list against
+  `walking-2026-12-01`. Releasing publishes data, so it is outside this session.

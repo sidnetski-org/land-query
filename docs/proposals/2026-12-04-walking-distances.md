@@ -73,3 +73,12 @@ when it is deployed (it carries neither yet).
 
 Next: (2) join into the query service and the map as a separate attributed layer (ODbL notice), (3) publish the file
 with its licence, (4) school zones and equity index once Education Counts' licence is known (T-131).
+
+## Monthly refresh (5 Dec)
+`site/walk_refresh.sh`, run by `landquery-walk-refresh.timer` on the 2nd of each month at 01:15 NZ. It downloads the
+md5 first and stops when it equals the extract in use; otherwise it downloads the extract, checks its md5, builds into a
+new folder and compares that build's walk.json with the one in use (`pipeline/walk_check.py`): parcels joined and
+parcels within the limit per measure may drop at most 5 %, places per measure at most 10 %, and no walk may be shorter
+than the straight line. Only then the folders are swapped (the previous kept as `out.prev`). The run holds the map
+publish's lock. Any failure keeps last month's file. The ODbL release (`walking-YYYY-MM-01`, from the extract's month)
+is a separate step a person runs: `walk_refresh.sh --release`.
