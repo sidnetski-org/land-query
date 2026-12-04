@@ -115,8 +115,9 @@ def previous(prev):
 
 
 def previous_from():
-    """Where last month's areas come from, for the build manifest: $LQ_HAZARDS_PREV_FROM as national.yml sets it (a
-    release, or none and why), else the folder in $LQ_HAZARDS_PREV, else none (a first run keeps nothing)."""
+    """Where last month's areas come from, for the build manifest: $LQ_HAZARDS_PREV_FROM as national.yml sets it (the
+    earlier run whose hazards-prev artifact it took, or none and why), else the folder in $LQ_HAZARDS_PREV, else none
+    (a first run keeps nothing)."""
     prev = os.environ.get("LQ_HAZARDS_PREV")
     return os.environ.get("LQ_HAZARDS_PREV_FROM") or (f"folder {prev}" if prev else "none (LQ_HAZARDS_PREV not set)")
 
