@@ -86,12 +86,12 @@ def test_area_names_are_escaped_in_the_panel():
 
 
 def test_the_decile_is_shown_once_in_the_panel():
-    """The decile moved from the measures to the Area group: the measures loop must skip it, or it shows twice."""
+    """The decile is in the panel's Area group only. Since review finding 7 it is no longer a colour measure, so the
+    measures loop has nothing to skip and must not name it."""
     src = open(os.path.join(HERE, "map.js"), encoding="utf-8").read()
     body = src[src.index("async function select(hit)"):]
     body = body[:body.index("\n// ---- pan and zoom")]
-    assert "areaItems(r)" in body and "c.key === 'nzdep_decile') continue" in body
-
+    assert "areaItems(r)" in body and "nzdep_decile" not in body
 
 if __name__ == "__main__":
     for name, f in list(globals().items()):

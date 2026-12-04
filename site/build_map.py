@@ -88,7 +88,6 @@ MEASURES = [
     # T-134: Civil Defence tsunami evacuation zones where the region publishes them openly (pipeline/tsunami.py)
     ("tsunami_zone", "Tsunami evacuation zone (regions publishing zones openly; Red first to go, then Orange, Yellow; Christchurch has one Blue zone; a zone counts over 10% of the parcel, so Outside can still touch one)", "", "Hazards", "cat"),
     ("tsunami_zone_pct", "Share in a tsunami evacuation zone (regions publishing zones openly)", "%", "Hazards", "lin"),
-    ("nzdep_decile", "Deprivation index of the neighbourhood, NZDep2023 decile (1 least, 10 most deprived; describes the area's people as a whole, not the parcel's)", "", "Area", "lin"),
     # T-135: walking distance along OpenStreetMap paths and roads (never straight-line), cut at 10 km; ODbL, credited apart
     ("walk_school_m", "Walk to the nearest school (OpenStreetMap paths and roads)", "m", "Walking distance (OpenStreetMap)", "lin"),
     ("walk_bus_stop_m", "Walk to the nearest bus stop (OpenStreetMap)", "m", "Walking distance (OpenStreetMap)", "lin"),
@@ -100,9 +99,6 @@ MEASURES = [
 # measures drawn by category (scale "cat"): their values are one of these, stored as its place in the list (1, 2, ...)
 CATS = {"zone_class": ["residential", "rural", "business", "industrial", "open space", "special purpose", "infrastructure", "other"],
         "tsunami_zone": ["Red", "Orange", "Yellow", "Blue", "Outside"]}
-# ranks (whole numbers 1..n) that are never averaged either: zoomed out, a cell takes the value covering most of its
-# area, as a category does. An NZDep decile is a rank of areas, never an amount (T-132 review, 4 Dec)
-RANKS = {"nzdep_decile": 10}
 # colours of a category measure whose classes have colours of their own (the page's palette otherwise)
 CAT_PAL = {"tsunami_zone": ["#d7301f", "#f28e2b", "#f2d03b", "#3f78c4", "#9b97a8"]}   # Outside a neutral slate, never a "safe" green
 # the legend's key for parcels with no value, per category measure
@@ -114,7 +110,7 @@ def num(key, v):
     if key in CATS: return float(CATS[key].index(v) + 1) if v in CATS[key] else None
     return float(v)
 FIXED = {"ground_mean_m": (0, 200), "slope_p90_deg": (0, 35), "ww_pipe_year": (1950, 2020), "ww_pipe_condition_grade": (1, 5),
-         "water_pct": (0, 100), "flood_area_pct": (0, 100), "coastal_area_pct": (0, 100), "tsunami_zone_pct": (0, 100), "lidar_coverage_pct": (0, 100), "flat_pct": (0, 100), "steep_pct": (0, 100), "low_lying_pct": (0, 100), "nzdep_decile": (1, 10),
+         "water_pct": (0, 100), "flood_area_pct": (0, 100), "coastal_area_pct": (0, 100), "tsunami_zone_pct": (0, 100), "lidar_coverage_pct": (0, 100), "flat_pct": (0, 100), "steep_pct": (0, 100), "low_lying_pct": (0, 100),
          "walk_school_m": (0, 3000), "walk_bus_stop_m": (0, 3000), "walk_supermarket_m": (0, 5000), "walk_gp_m": (0, 5000),
          "walk_park_m": (0, 3000), "walk_coast_m": (0, 10000)}
 MKEYS = [m[0] for m in MEASURES]
@@ -149,10 +145,11 @@ KAPITI_ONLY = []
 # text shown in the panel under a measure: what the zone is and which plan, what the hazard area is (T-38, T-128)
 NOTES = {"zone_class": ["zone", "zone_plan"], "flood_area_pct": ["flood_area"], "coastal_area_pct": ["coastal_area"],
          "tsunami_zone": ["tsunami_zone_note"],
-         "nzdep_decile": ["sa2_name", "urban_rural_name"],
          "walk_school_m": ["walk_school_name"], "walk_bus_stop_m": ["walk_bus_stop_name"], "walk_supermarket_m": ["walk_supermarket_name"],
          "walk_gp_m": ["walk_gp_name"], "walk_park_m": ["walk_park_name"]}
-# LQ_AREAS (T-132): the area ladder's parcel_areas.parquet (pipeline/areas.py), joined to the national index by parcel
+# LQ_AREAS (T-132): the area ladder's parcel_areas.parquet (pipeline/areas.py), joined to the national index by parcel.
+# These go to the side panel only (its Area group, map.js areaItems), never to the colour menu: the NZDep decile is a
+# figure about an area's people, and drawn parcel by parcel it read as a statement about each parcel (review finding 7)
 AREAS = os.environ.get("LQ_AREAS")
 AREA_COLS = ["nzdep_decile", "sa2_name", "urban_rural_name"]
 # LQ_WALK (T-135): pipeline/walking.py's parcel_walk.parquet, joined the same way; its values are ODbL (OpenStreetMap)
@@ -162,7 +159,20 @@ TSUNAMI = os.environ.get("LQ_TSUNAMI")
 TSUNAMI_COLS = ["tsunami_zone", "tsunami_zone_pct", "tsunami_zone_note"]
 WALK_COLS = [f"walk_{m}_{x}" for m in ["school", "bus_stop", "supermarket", "gp", "park"] for x in ("m", "name")] + ["walk_coast_m"]
 NOTE_FIELDS = [f for fs in NOTES.values() for f in fs]
-DETAIL = ["c", "appellation", "parcel_intent", "address", "territorial_authority"] + MKEYS + NOTE_FIELDS
+PANEL_ONLY = [c for c in AREA_COLS if c not in NOTE_FIELDS]   # shown in the panel, not drawn
+DETAIL = ["c", "appellation", "parcel_intent", "address", "territorial_authority"] + MKEYS + NOTE_FIELDS + PANEL_ONLY
+
+
+def fill_from_national(row, old):
+    """A council parcel's row takes what the council build does not hold (or does not publish) from the national
+    index, same LINZ parcel: measures with their notes (e.g. the zone and its plan), and the panel's area fields."""
+    for k in MKEYS + ["rep_x", "rep_y"]:
+        if row.get(k) is None and old.get(k) is not None:
+            row[k] = old[k]
+            for n in NOTES.get(k, []): row[n] = old.get(n)
+    for k in PANEL_ONLY:
+        if row.get(k) is None: row[k] = old.get(k)
+    return row
 
 
 def results(branch):
@@ -257,7 +267,7 @@ def parcels():
     check_joins(nf, joins)
     src = national_source(nf, joins)
     con = duckdb.connect(); rel = con.sql(f"SELECT * FROM {src}"); cols = rel.columns
-    want = set(MKEYS) | set(NATIONAL_AS) | set(NOTE_FIELDS) | {"parcel_id", "appellation", "parcel_intent", "rep_x", "rep_y", "address", "territorial_authority", "water_pct"}
+    want = set(MKEYS) | set(NATIONAL_AS) | set(NOTE_FIELDS) | set(PANEL_ONLY) | {"parcel_id", "appellation", "parcel_intent", "rep_x", "rep_y", "address", "territorial_authority", "water_pct"}
     keep = [c for c in cols if c in want]
     where = f"WHERE parcel_id IN (SELECT parcel_id FROM '{pilot}')" if pilot else ""
     # ORDER BY: a parallel join returns rows in any order, and parcel order sets the bytes of every piece (data id)
@@ -280,7 +290,7 @@ def parcels():
         DETAIL_IDS = set(con.sql(f"SELECT parcel_id FROM '{pilot}'").fetchnumpy()["parcel_id"].tolist())
         if FULL:
             global NAT
-            sel = [c for c in ["appellation", "parcel_intent", "address", "territorial_authority"] + [c for c in keep if NATIONAL_AS.get(c, c) in MKEYS or c in NOTE_FIELDS] if c in cols]
+            sel = [c for c in ["appellation", "parcel_intent", "address", "territorial_authority"] + [c for c in keep if NATIONAL_AS.get(c, c) in MKEYS or c in NOTE_FIELDS or c in PANEL_ONLY] if c in cols]
             NAT = con.sql(f"SELECT parcel_id, {', '.join(sel)} FROM {src} WHERE parcel_id NOT IN (SELECT parcel_id FROM '{pilot}') ORDER BY parcel_id").df()   # ORDER BY: search files list these rows in this order (4 Dec: two builds differed in 2,938 search files, same rows)
             NAT = NAT.rename(columns=NATIONAL_AS).set_index("parcel_id")
             for c in AREA_COLS + WALK_COLS + TSUNAMI_COLS:   # nullable columns hold pd.NA, which JSON cannot write: empty is None
@@ -309,12 +319,7 @@ def parcels():
                 except ValueError: shares = None
                 if shares: row["zone_class"] = zoning.zone_class(max(shares.items(), key=lambda kv: kv[1])[0])
             row.update(c=c, address=old.get("address"), territorial_authority=old.get("territorial_authority"))
-            # measures the council build does not hold (or does not publish) come from the national index, same LINZ parcel
-            # (with the notes that explain them, e.g. the SA2 and town beside the NZDep decile)
-            for k in MKEYS + ["rep_x", "rep_y"]:
-                if row.get(k) is None and old.get(k) is not None:
-                    row[k] = old[k]
-                    for n in NOTES.get(k, []): row[n] = old.get(n)
+            fill_from_national(row, old)
             if DETAIL_IDS is not None: DETAIL_IDS.add(row["unit_id"])
             P[row.pop("unit_id")] = row
         n, lid, med = duckdb.sql(f"SELECT count(*), count(ground_mean_m), round(median(ground_mean_m), 1) FROM '{f}'").fetchall()[0]
@@ -476,8 +481,8 @@ def blend_cells(P, order, V, cell):
                  c=np.argmax(np.stack([np.bincount(inv, w * (cc[small] == k), n) for k in range(3)]), axis=0))
     for k, a in V.items():
         v = a[small].astype("f8"); ok = np.isfinite(v); den = np.bincount(inv, w * ok, n)
-        if k in CATS or k in RANKS:   # a category or rank is not averaged: the cell takes the one covering most of its area
-            share = np.stack([np.bincount(inv, w * (v == i + 1), n) for i in range(len(CATS[k]) if k in CATS else RANKS[k])])
+        if k in CATS:   # a category is not averaged: the cell takes the one covering most of its area
+            share = np.stack([np.bincount(inv, w * (v == i + 1), n) for i in range(len(CATS[k]))])
             cells["vals"][k] = np.where(den > 0, share.argmax(axis=0) + 1.0, np.nan).astype("f4"); continue
         with np.errstate(invalid="ignore", divide="ignore"):
             cells["vals"][k] = np.where(den > 0, np.bincount(inv, np.where(ok, w * v, 0.0), n) / den, np.nan).astype("f4")
