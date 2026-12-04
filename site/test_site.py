@@ -7,6 +7,8 @@ spec = importlib.util.spec_from_file_location("build_map", os.path.join(HERE, "b
 B = importlib.util.module_from_spec(spec); spec.loader.exec_module(B)
 sys.path.insert(0, HERE)
 from test_popup import *   # the panel's area block (T-132 step 2b): node only, also runnable on its own
+import test_walk_refresh as _walk_refresh   # the monthly walking refresh (T-135), also runnable on its own
+globals().update({n: f for n, f in vars(_walk_refresh).items() if n.startswith("test_")})
 
 
 def test_only_the_sea_part_of_a_part_water_parcel_is_drawn_as_water():

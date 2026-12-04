@@ -1,0 +1,9 @@
+[Unit]
+Description=land-query: monthly OpenStreetMap refresh of the walking distances (site/walk_refresh.sh; ~5 min build, ~3.7 GB)
+[Service]
+Type=oneshot
+WorkingDirectory=%h/work/projects/land-query
+ExecStart=%h/work/projects/land-query/site/walk_refresh.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3h
