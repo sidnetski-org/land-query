@@ -66,7 +66,7 @@ const unitFmt = (v, u) => { const a = Math.abs(v), d = a >= 100 ? 0 : (a >= 10 ?
   return fmt(v, d) + (u ? (u === '%' || u === '°' ? '' : ' ') + u : ''); };
 // categories (scale "cat", the broad zone class): one colour each, readable on light and dark
 const PAL = ['#e0a33a', '#79a85a', '#3f78c4', '#8a63be', '#2a9a68', '#d05a78', '#9c4f2e', '#b39a68'];   // infrastructure sienna: grey read as 'no value' in dark mode
-const SCALES = Object.fromEntries(meta.colours.map(c => { if(c.scale === 'cat') return [c.key, {cat:true, cats:c.cats, counts:c.counts, label:c.label, n:c.n}];
+const SCALES = Object.fromEntries(meta.colours.map(c => { if(c.scale === 'cat') return [c.key, {cat:true, cats:c.cats, counts:c.counts, label:c.label, n:c.n, none:c.none || 'No zoning published openly', pal:c.pal ? c.pal.concat(PAL.slice(c.pal.length)) : PAL}];
   const f = TF[c.scale];
   const t = v => f === 1 ? Math.sqrt(Math.max(v, 0)) : (f === 2 ? Math.log10(Math.max(v, 1)) : v);
   return [c.key, {tf:f, lo:t(c.lo), hi:t(c.hi), label:c.label + (c.scale === 'lin' ? '' : c.scale === 'sqrt' ? ' (square-root scale)' : ' (log scale)'),
@@ -80,8 +80,8 @@ function ramp(t){ const a=hex(css('--lowland')), m=hex(css('--accent')), b=hex(c
 function legend(){ const L = $('legend');
   if(mode==='c'){ L.innerHTML = `<div class="label">Council</div><div><span style="color:var(--accent)">●</span> Kāpiti Coast &nbsp; <span style="color:var(--highland)">●</span> Porirua &nbsp; <span style="color:var(--lowland)">●</span> Greater Wellington (national index)</div><div class="keys"><span><i style="background:var(--sea)"></i>Sea, lakes and rivers</span><span><i style="background:var(--land);border:1px solid var(--rule)"></i>Land without a parcel</span></div>`; return; }
   const s = SCALES[mode];
-  if(s.cat){ L.innerHTML = `<div class="label">${s.label}</div><div class="keys">` + s.cats.map((k, i) => `<span><i style="background:${PAL[i]}"></i>${k}</span>`).join('') +
-    `<span><i style="background:var(--novalue)"></i>No zoning published openly</span><span><i style="background:var(--sea)"></i>Sea, lakes and rivers</span><span><i style="background:var(--land);border:1px solid var(--rule)"></i>Roads, railways and other land without a parcel</span></div>`; return; }
+  if(s.cat){ L.innerHTML = `<div class="label">${s.label}</div><div class="keys">` + s.cats.map((k, i) => `<span><i style="background:${s.pal[i]}"></i>${k}</span>`).join('') +
+    `<span><i style="background:var(--novalue)"></i>${s.none}</span><span><i style="background:var(--sea)"></i>Sea, lakes and rivers</span><span><i style="background:var(--land);border:1px solid var(--rule)"></i>Roads, railways and other land without a parcel</span></div>`; return; }
   const g = [0,.25,.5,.75,1].map(ramp).join(',');
   L.innerHTML = `<div class="label">${s.label}</div><div class="bar" style="background:linear-gradient(90deg,${g})"></div><div class="ends"><span>${s.ends[0]}</span><span>${s.ends[1]}</span></div><div class="keys"><span><i style="background:var(--novalue)"></i>No value</span><span><i style="background:var(--sea)"></i>Sea, lakes and rivers (edges approximate, from 1:50,000 maps)</span><span><i style="background:var(--land);border:1px solid var(--rule)"></i>Roads, railways and other land without a parcel</span></div>`; }
 
@@ -237,7 +237,7 @@ function renderTile(z, i, j){
   gl.useProgram(PARCEL.p); const u = PARCEL.u;
   gl.uniform2fv(u.sc, sc); gl.uniform2fv(u.of, of); gl.uniform1i(u.m, mode==='c' ? 8 : 0); gl.uniform1i(u.tf, s.tf);
   gl.uniform1f(u.lo, s.lo); gl.uniform1f(u.hi, s.hi); gl.uniform1i(u.filt, filt);
-  gl.uniform1i(u.cat, mode !== 'c' && SCALES[mode] && SCALES[mode].cat ? 1 : 0); gl.uniform3fv(u['pal[0]'], PAL.flatMap(hex));
+  gl.uniform1i(u.cat, mode !== 'c' && SCALES[mode] && SCALES[mode].cat ? 1 : 0); gl.uniform3fv(u['pal[0]'], ((SCALES[mode] && SCALES[mode].pal) || PAL).flatMap(hex));
   gl.uniform3fv(u.c0, hex(css('--lowland'))); gl.uniform3fv(u.c1, hex(css('--accent'))); gl.uniform3fv(u.c2, hex(css('--highland')));
   gl.uniform3fv(u.sea, hex(css('--sea'))); gl.uniform3fv(u.grey, hex(css('--novalue'))); gl.uniform3fv(u.ck, hex(css('--accent'))); gl.uniform3fv(u.cp, hex(css('--highland'))); gl.uniform3fv(u.cn, hex(css('--lowland')));
   for(const P of ps) if(P.state === 'ready'){ gl.bindVertexArray(P.vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, P.tri); gl.drawElements(gl.TRIANGLES, P.ntri, gl.UNSIGNED_INT, 0); }
@@ -372,6 +372,25 @@ async function pickAt(wx, wy, wantId){ const x = wx-OX, y = wy-OY;
       if(inside) return {piece:P, cpu:d, k, id:d.ids[k], x:wx, y:wy}; } }
   return null; }
 const COUNCIL = {k:'Kāpiti Coast', p:'Porirua', n:'National index'};
+// ---- area (T-132 step 2b): the parcel's SA2, town, district and NZDep2023 decile in plain words, with the credit.
+// The wording is service/area_text.py's (site/test_popup.py runs this part in node and checks both say the same).
+const NZDEP_CAVEAT = "It describes the area's people as a whole, never this parcel or who owns or lives on it.";
+const AREA_CREDIT = 'Areas: Stats NZ, 2023 meshblocks and higher geographies, CC BY 4.0. Deprivation: NZDep2023, University of Otago, CC BY 4.0 (Atkinson, Salmond, Crampton, Viggers and Lacey).';
+function nzdepDecile(d){ if(d == null || typeof d === 'boolean' || d === '' || !Number.isFinite(Number(d))) return null;
+  d = Math.trunc(Number(d)); return d >= 1 && d <= 10 ? d : null; }
+function nzdepMeaning(d){ d = nzdepDecile(d); if(d == null) return null;
+  return `Decile ${d} of 10: among the ${d <= 5 ? 10*d + '% least' : 10*(11-d) + '% most'} deprived areas in New Zealand. ${NZDEP_CAVEAT}`; }
+// the panel's Area group (dt/dd pairs as the measures'); empty for a parcel the area ladder has not placed
+function areaItems(r){ const d = nzdepDecile(r.nzdep_decile);
+  if(!r.sa2_name && !r.urban_rural_name && d == null) return '';
+  let s = '<dt class="grp">Area</dt><dd></dd>';
+  if(r.sa2_name) s += `<dt>Neighbourhood (Stats NZ SA2)</dt><dd>${esc(r.sa2_name)}</dd>`;
+  if(r.urban_rural_name) s += `<dt>Town (Stats NZ urban or rural area)</dt><dd>${esc(r.urban_rural_name)}</dd>`;
+  if(r.territorial_authority) s += `<dt>District</dt><dd>${esc(r.territorial_authority)}</dd>`;
+  if(d != null) s += `<dt>Deprivation (NZDep2023)</dt><dd>${d} of 10</dd><dd class="note">${esc(nzdepMeaning(d))}</dd>`;
+  return s + `<dd class="note">${esc(AREA_CREDIT)}</dd>`; }
+// ---- end area
+
 const details = new Map();
 async function select(hit){ selected = hit; draw(); const det = $('detail');
   if(!hit){ det.className = 'empty'; det.textContent = 'Select a parcel on the plan, or search for a legal description or address.'; return; }
@@ -382,8 +401,9 @@ async function select(hit){ selected = hit; draw(); const det = $('detail');
   const r = Object.fromEntries(meta.detail_fields.map((f,i)=>[f, row[i]]));
   // every measure this parcel has, grouped as in the menu; measures it lacks are left out
   const val = (c, x) => typeof x === 'string' ? x : c.key === 'ww_pipe_year' ? String(x) + ([1979, 1980].includes(x) ? ' (KCDC records many pipes with this year; it may be a placeholder)' : '') : unitFmt(x, c.unit);
-  let items = '', grp = '';
-  for(const c of meta.colours){ const x = r[c.key]; if(x == null) continue;
+  // the area first (its decile is shown there, with what it means, not again among the measures)
+  let items = areaItems(r), grp = '';
+  for(const c of meta.colours){ const x = r[c.key]; if(x == null || c.key === 'nzdep_decile') continue;
     if(c.group !== grp){ grp = c.group; items += `<dt class="grp">${esc(grp)}</dt><dd></dd>`; }
     items += `<dt>${esc(c.label)}</dt><dd>${esc(val(c, x))}</dd>`;
     // what the value refers to: the zone and its plan, or what the council's hazard area is
