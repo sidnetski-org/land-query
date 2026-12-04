@@ -30,9 +30,10 @@ PARCEL_ONLY = {"nzdep_decile", "mb2023"}   # mb2023 too: joined to NZDep's meshb
 # a hazard's note (T-134): long free text, read with the parcel's class, never a search condition; the class is the
 # condition (liq_class = 'Possible', tsunami_zone in [...]). Returned in parcel answers and search rows alike.
 # T-139: conservation land's note likewise (filter on cons_type, or cons_strip_m = 0 for parcels beside a marginal strip)
-NOTE_ONLY = {"tsunami_zone_note": "tsunami_zone", "liq_note": "liq_class", "cons_note": "cons_type"}
+# T-139: DOC tracks' note likewise (filter on track_type or track_dist_m)
+NOTE_ONLY = {"tsunami_zone_note": "tsunami_zone", "liq_note": "liq_class", "cons_note": "cons_type", "track_note": "track_type"}
 # their provenance entries name each source and its credit (councils for the hazards; DOC for conservation land, T-139)
-HAZARD_KEYS = ("tsunami", "liquefaction", "conservation")
+HAZARD_KEYS = ("tsunami", "liquefaction", "conservation", "tracks")
 MAX_OFFSET = 100_000
 MAX_BBOX_M = 20_000          # a box at most 20 km across (T-59: promised, now enforced)
 WIDE_COLUMNS = 20            # asking for more columns than this counts as asking for all of them
@@ -121,7 +122,7 @@ class LandQuery:
                       ("districts", "Stats NZ district boundaries"), ("zoning", "council district plan zones (open licence)"), ("hazards", "council flood and coastal hazard areas (open licence)"),
                       ("meshblocks", "Stats NZ 2023 meshblocks and areas (SA2, town)"), ("nzdep", "the NZDep2023 deprivation index (University of Otago)"),
                       ("tsunami", "council tsunami evacuation zones (open licence)"), ("liquefaction", "council liquefaction assessments (open licence)"),
-                      ("conservation", "DOC public conservation land (CC BY 4.0)"),
+                      ("conservation", "DOC public conservation land (CC BY 4.0)"), ("tracks", "DOC tracks (CC BY 4.0)"),
                       ("business", "Stats NZ business demography (jobs and industry by SA2)"),
                       ("dwellings", "Stats NZ new dwellings consented by SA2")]
 
@@ -144,7 +145,7 @@ class LandQuery:
 
     def credit_heading(self):
         """Which of the joined files the credits cover (T-134 hazards; T-139 conservation land)."""
-        names = dict(tsunami="Tsunami zones", liquefaction="liquefaction", conservation="conservation land")
+        names = dict(tsunami="Tsunami zones", liquefaction="liquefaction", conservation="conservation land", tracks="DOC tracks")
         have = [names[k] for k in HAZARD_KEYS if (self.prov.get(k) or {}).get("sources")]
         s = ", ".join(have[:-1]) + " and " + have[-1] if len(have) > 1 else (have[0] if have else "")
         return s[:1].upper() + s[1:]

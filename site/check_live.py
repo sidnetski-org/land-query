@@ -12,7 +12,8 @@ SITE_DIR is the build just published (OUT/site). Checks, against what is live:
      pipeline/tsunami.py's and pipeline/liquefaction.py's parquet files (LQ_TSUNAMI, LQ_LIQUEFACTION; T-134), and
      conservation land's class, distances, share and the map's short note (cons_note_map, what the panel shows)
      pipeline/conservation.py's (LQ_CONSERVATION; T-139), a parcel missing from the file being empty; and the page's
-     conservation group note (meta.json group_notes) is the one the build.json beside that file gives; the SA2 jobs and
+     conservation group note (meta.json group_notes) is the one the build.json beside that file gives; DOC tracks'
+     class, distance and short note pipeline/tracks.py's (LQ_TRACKS; T-139), and its group note likewise; the SA2 jobs and
      new dwellings file (meta.json area_stats, T-139) answers as the build's copy, and the sample parcels' SA2 lines
      are those pipeline/area_stats.py's files give (LQ_AREA_STATS).
 Prints each failure and exits 1 on any; publish_full.sh then puts the previous page back.
@@ -27,7 +28,13 @@ HAZARD_FILES = [("LQ_TSUNAMI", "tsunami", ["tsunami_zone", "tsunami_zone_pct", "
                 ("LQ_LIQUEFACTION", "liquefaction", ["liq_class", "liq_pct", "liq_note"]),
                 # T-139: conservation land (every parcel in the country; publish_full.sh exports LQ_CONSERVATION); the map
                 # shows the short note, cons_note_map (the full cons_note is the query services')
-                ("LQ_CONSERVATION", "conservation land", ["cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note_map"])]
+                ("LQ_CONSERVATION", "conservation land", ["cons_type", "cons_dist_m", "cons_pct", "cons_strip_m", "cons_note_map"]),
+                # T-139: DOC tracks (every parcel; publish_full.sh exports LQ_TRACKS); the map's short note
+                ("LQ_TRACKS", "DOC tracks", ["track_type", "track_dist_m", "track_note_map"])]
+# T-139: the groups whose fixed words are on the page once (meta.json group_notes), from the build.json beside each file:
+# (environment variable, group, the map column that shows the group, pipeline module, build.json key, label)
+GROUP_NOTES = [("LQ_CONSERVATION", "Conservation land (DOC)", "cons_note_map", "conservation", "lands", "conservation"),
+               ("LQ_TRACKS", "DOC tracks", "track_note_map", "tracks", "tracks", "DOC tracks")]
 
 
 def hazard_refs(cols, sample):
@@ -77,15 +84,16 @@ def main(site, site_url="https://landquery.sidnetski.com"):
             if live != open(os.path.join(site, "data", name), "rb").read(): fails.append(f"{name}: live copy differs from the build's")
         except Exception as e: fails.append(f"{name}: {e}")
     cols = meta["detail_fields"]
-    cons = os.environ.get("LQ_CONSERVATION")   # T-139: the conservation group's words, once on the page, from build.json
-    if cons and os.path.exists(cons) and "cons_note_map" in cols:
+    for env, group, col, module, key, label in GROUP_NOTES:   # T-139: each group's words, once on the page, from build.json
+        f = os.environ.get(env)
+        if not (f and os.path.exists(f) and col in cols): continue
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pipeline"))
-        import conservation
-        b = os.path.join(os.path.dirname(os.path.abspath(cons)), "build.json")
-        rec = json.load(open(b)).get("lands") if os.path.exists(b) else None
-        want = conservation.page_note(rec) if rec else None
-        got = (meta.get("group_notes") or {}).get("Conservation land (DOC)")
-        if got != want: fails.append(f"conservation group note on the page {got!r}, build.json gives {want!r}")
+        import importlib
+        b = os.path.join(os.path.dirname(os.path.abspath(f)), "build.json")
+        rec = json.load(open(b)).get(key) if os.path.exists(b) else None
+        want = importlib.import_module(module).page_note(rec) if rec else None
+        got = (meta.get("group_notes") or {}).get(group)
+        if got != want: fails.append(f"{label} group note on the page {got!r}, build.json gives {want!r}")
 
     # where each parcel's detail row lives in this build
     ddir = os.path.join(site, "data", "detail"); where = {}

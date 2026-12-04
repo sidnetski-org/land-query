@@ -176,6 +176,8 @@ NATIONAL_COLUMN_SOURCES = [
     (r"liq_class|liq_pct|liq_note", ["parcels", "liquefaction"]),
     # public conservation land (T-139, prepare_national.py --conservation): DOC's layer, named in the `conservation` entry
     (r"cons_type|cons_dist_m|cons_name|cons_pct|cons_strip_m|cons_note", ["parcels", "conservation"]),
+    # DOC tracks (T-139, prepare_national.py --tracks): DOC's Tracks layer, named in the `tracks` entry
+    (r"track_type|track_dist_m|track_name|track_note", ["parcels", "tracks"]),
 ]
 
 

@@ -910,7 +910,7 @@ def test_prepare_on_the_command_line_stops_on_area_files_of_another_index_build(
         assert r.returncode != 0 and "rebuild them" in r.stderr and not os.path.exists(os.path.join(out, "units.parquet")), r.stderr
 
 
-def run_publish_free(areas, nat=None, tsunami=None, liq=None, t=None, cons=None):
+def run_publish_free(areas, nat=None, tsunami=None, liq=None, t=None, cons=None, tracks=None):
     """service/free/publish_free_if_changed.sh run as it is, in a stand-in checkout (the real prepare_national.py and
     pipeline, a deploy.sh that only notes what it was given), over national_index_dir (or `nat`), `areas` (a folder or
     None), and the tsunami and liquefaction folders `tsunami`, `liq` (None: a folder holding nothing). `t`: a folder
@@ -937,6 +937,7 @@ def run_publish_free(areas, nat=None, tsunami=None, liq=None, t=None, cons=None)
                LQ_TSUNAMI=os.path.join(tsunami or os.path.join(t, "no-tsunami"), "parcel_tsunami.parquet"),
                LQ_LIQUEFACTION=os.path.join(liq or os.path.join(t, "no-liquefaction"), "parcel_liquefaction.parquet"),
                LQ_CONSERVATION=os.path.join(cons or os.path.join(t, "no-conservation"), "parcel_conservation.parquet"),
+               LQ_TRACKS=os.path.join(tracks or os.path.join(t, "no-tracks"), "parcel_tracks.parquet"),
                LQ_FREE_RESULTS=os.path.join(t, "res"))
     r = subprocess.run(["bash", os.path.join(cat.ROOT, "service", "free", "publish_free_if_changed.sh")], env=env,
                        capture_output=True, text=True)
@@ -1398,6 +1399,110 @@ def test_prepare_the_free_publish_and_the_host_take_the_conservation_folder():
     assert " conservation " in open(os.path.join(start.OUT, "TAG.txt")).read()
     assert LandQuery(start.OUT, "public").parcel(7)["rows"][0]["values"]["cons_type"] == "Marginal strip"
     assert "LANDQ_CONSERVATION_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
+
+
+# ---- T-139: DOC tracks in the query services ----
+
+def tracks_dir(index_dir, now="2026-12-05T02:00:00Z"):
+    """pipeline/tracks.py's fetch (a made-up Great Walk crossing parcel 7, a route 300 m east of parcel 8, a pavement
+    path left out) and build over index_dir: its folder."""
+    from shapely.geometry import LineString, mapping
+    sys.path.insert(0, os.path.join(cat.ROOT, "pipeline"))
+    import tracks as T
+    feats = [dict(type="Feature", geometry=mapping(g), properties=dict(OBJECTID=n, TechObjectName=name, FlocID=f"A-TK0{n}",
+                                                                       ObjectType="Track Visitor", SubObjectType=t, SubObjectTypeKey=None))
+             for n, t, name, g in [(1, "Great Walk", "A Great Walk", LineString([(10, -50), (10, 100)])),
+                                    (2, "Route", "B Route", LineString([(840, 450), (840, 600)])),
+                                    (3, "Pavement", "School Path", LineString([(0, -5), (20, -5)]))]]
+    c = tempfile.mkdtemp()
+    T.fetch(c, read=lambda s, now: T.features_to_tracks(feats) + ("2026-12-04",), now=now)
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()): T.build(os.path.join(index_dir, "index.parquet"), c)
+    return c
+
+
+def test_doc_tracks_are_served_searchable_with_their_note_source_and_credit():
+    """Prepared with --tracks: the four columns are served (licence cleared), the class and distance are search
+    conditions, the note comes back (with the acquisition date and "may now be out of date") but is never a condition,
+    each row's sources name DOC with its licence and credit, and `about` lists the credit."""
+    try: d = hazard_index_dir(); td = tracks_dir(d)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import contextlib, io
+    from prepare_national import prepare
+    out = tempfile.mkdtemp()
+    with contextlib.redirect_stdout(io.StringIO()): prepare(d, out, hazards=dict(tracks=td))
+    credit = "Contains DOC Tracks data from the Department of Conservation, licensed CC BY 4.0"
+    for audience in ("public", "internal"):
+        lq = LandQuery(out, audience)
+        assert {"track_type", "track_dist_m", "track_name", "track_note"} <= set(lq.columns) and "track_note_map" not in lq.columns
+        v7, v8 = (lq.parcel(i)["rows"][0]["values"] for i in (7, 8))
+        assert v7["track_type"] == "Great Walk" and v7["track_dist_m"] == 0 and v7["track_name"] == "A Great Walk"
+        assert "DOC track at the parcel" in v7["track_note"] and credit in v7["track_note"] and "acquired from DOC on 2026-12-05" in v7["track_note"]
+        assert "may now be out of date" in v7["track_note"] and "not track status: check doc.govt.nz" in v7["track_note"]
+        assert v8["track_type"] == "Route" and v8["track_dist_m"] == 300
+        box_ = [0, 0, 1000, 1000]
+        ids = lambda where: [r["unit_id"] for r in lq.search(bbox=box_, where=where)["rows"]]
+        assert ids([dict(column="track_type", op="=", value="Great Walk")]) == [7]
+        assert ids([dict(column="track_dist_m", op="<=", value=500)]) == [7, 8]
+        assert ids([dict(column="track_dist_m", op=">", value=0)]) == [8]
+        try: lq.search(bbox=box_, where=[dict(column="track_note", op="contains", value="Walk")]); assert False
+        except QueryError as e: assert "not a search condition: filter on track_type" in str(e), str(e)
+        p = lq.parcel(7, columns=["track_type", "track_note"])
+        (blk,) = p["sources"]["tracks"]["by_block"]["0_0"]
+        assert blk["source"] == "Department of Conservation" and blk["credit"] == credit and blk["fetched"] == "2026-12-05T02:00:00Z"
+        a = lq.about()
+        assert "DOC tracks" in a["dataset"]
+        assert ("tracks", "Department of Conservation") in {(c["source"], c["council"]) for c in a["credits"]}
+        assert credit in a["licence_note"] and "DOC tracks: " in a["licence_note"]
+        cm = lq.describe_columns()
+        assert cm["track_type"]["licence_cleared"] and cm["track_note"]["kind"] == "published" and "never a search condition" in cm["track_note"]["meaning"]
+
+
+def test_tracks_files_must_hold_every_index_parcel_once_and_match_their_fetch():
+    try: d = hazard_index_dir(); td = tracks_dir(d); cd = conservation_dir(d)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import pandas as pd, shutil
+    def copy(src): t = tempfile.mkdtemp(); shutil.rmtree(t); shutil.copytree(src, t); return t
+    assert refused(d, tracks=td) is None and refused(d, conservation=cd, tracks=td) is None
+    m = refused(hazard_index_dir(extra=True), tracks=td)
+    assert "is not this index's" in m and "1 of those are not in it" in m, m
+    t = copy(td); f = os.path.join(t, "parcel_tracks.parquet"); df = pd.read_parquet(f); pd.concat([df, df]).to_parquet(f)
+    assert "appear more than once" in refused(d, tracks=t)
+    t = copy(td); r = json.load(open(os.path.join(t, "tracks.json"))); r["Department of Conservation"]["fetched"] = "2027-01-05T02:00:00Z"
+    json.dump(r, open(os.path.join(t, "tracks.json"), "w"))
+    m = refused(d, tracks=t); assert "placed with other fetches" in m and "tracks.json" in m and "pipeline/tracks.py build" in m
+
+
+def test_prepare_the_free_publish_and_the_host_take_the_tracks_folder():
+    import subprocess, shutil
+    try: d = hazard_index_dir(); td = tracks_dir(d)
+    except ImportError as e: print("SKIPPED without the pipeline's packages:", e); return
+    import pyarrow.parquet as pq
+    out = tempfile.mkdtemp()
+    r = subprocess.run([sys.executable, os.path.join(cat.ROOT, "service", "prepare_national.py"), d, out, "--tracks", td,
+                        "--tracks-if-present"], capture_output=True, text=True)
+    assert r.returncode == 0 and "tracks: 2 parcels joined" in r.stdout, r.stderr
+    assert "track_dist_m" in pq.read_schema(os.path.join(out, "units.parquet")).names
+    if shutil.which("git"):
+        t = tempfile.mkdtemp()
+        code, log, cols = run_publish_free(None, nat=d, tracks=td, t=t)
+        assert code == 0 and cols and {"track_type", "track_note", "track_dist_m"} <= set(cols), log
+        code, log, cols = run_publish_free(None, nat=d, tracks=td, t=t)
+        assert code == 0 and cols is None and "nothing changed" in log, log
+        f = os.path.join(td, "parcel_tracks.parquet"); os.utime(f, (os.path.getmtime(f) + 5,) * 2)   # placed again
+        code, log, cols = run_publish_free(None, nat=d, tracks=td, t=t)
+        assert code == 0 and cols and "track_type" in cols, log
+        code, log, cols = run_publish_free(None, nat=d)
+        assert code == 0 and "track_type" not in cols and "warning: no tracks files" in log, log
+    sys.path.insert(0, os.path.join(cat.ROOT, "service", "host"))
+    import start
+    t = tempfile.mkdtemp(); start.OUT = os.path.join(t, "results")
+    assets = {n: "file://" + os.path.join(d, n) for n in ("index.parquet", "provenance.json")}
+    json.dump({}, open(os.path.join(d, "run.json"), "w")); assets["run.json"] = "file://" + os.path.join(d, "run.json")
+    start.prepare_release("national-x", assets, None, None, None, None, td)
+    assert " tracks " in open(os.path.join(start.OUT, "TAG.txt")).read()
+    assert LandQuery(start.OUT, "public").parcel(7)["rows"][0]["values"]["track_type"] == "Great Walk"
+    assert "LANDQ_TRACKS_DIR" in open(os.path.join(cat.ROOT, "service", "host", "Dockerfile")).read()
 
 
 if __name__ == "__main__":

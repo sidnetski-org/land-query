@@ -12,6 +12,8 @@
 #   -v /path/to/land-query-liquefaction:/data/liquefaction:ro -e LANDQ_LIQUEFACTION_DIR=/data/liquefaction
 # and the conservation land columns (T-139), pipeline/conservation.py's folder for it:
 #   -v /path/to/land-query-conservation:/data/conservation:ro -e LANDQ_CONSERVATION_DIR=/data/conservation
+# and DOC's tracks (T-139), pipeline/tracks.py's folder:
+#   -v /path/to/land-query-tracks:/data/tracks:ro -e LANDQ_TRACKS_DIR=/data/tracks
 FROM python:3.12-slim
 RUN pip install --no-cache-dir "mcp==2.3.0" duckdb pandas pyarrow shapely requests uvicorn
 WORKDIR /app

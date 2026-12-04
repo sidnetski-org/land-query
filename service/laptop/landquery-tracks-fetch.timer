@@ -1,0 +1,7 @@
+[Unit]
+Description=land-query DOC tracks fetch, the 1st of each month 01:10 NZ (after conservation land 01:00, before tsunami 01:30 and liquefaction 01:45; parcels are placed at the next publish)
+[Timer]
+OnCalendar=*-*-01 01:10:00 Pacific/Auckland
+Persistent=true
+[Install]
+WantedBy=timers.target
