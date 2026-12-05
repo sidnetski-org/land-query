@@ -181,7 +181,7 @@ def test_release_dry_run_names_the_tag_and_files_and_releases_nothing():
     r = Rig()
     code, out = r.run("--release", "--dry-run")
     assert code == 0 and "gh-sid release create walking-2026-12-01 " in out and "(dry run: nothing released)" in out, out
-    for f in ("parcel_walk.parquet", "places.parquet", "walk.json", "-R sidnetski/land-query", "Open\\ Database\\ Licence\\ 1.0"): assert f in out, (f, out)
+    for f in ("parcel_walk.parquet", "places.parquet", "walk.json", "-R sidnetski-org/land-query", "Open\\ Database\\ Licence\\ 1.0"): assert f in out, (f, out)
     assert r.ran() == [] and r.curls() == []   # gh-sid never called
 
 

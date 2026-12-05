@@ -9,7 +9,7 @@ name: National index
 #
 # Monthly (D-27): on the 3rd of each month it builds with the defaults. Publishing is on Sid's laptop since D-29
 # (service/laptop/national_publish.sh, before each weekly map publish): it compares the artifact with the current index
-# (national_compare.py), releases it in the private sidnetski/land-query-data if nothing moved further than a month of
+# (national_compare.py), releases it in the private sidnetski-org/land-query-data if nothing moved further than a month of
 # LINZ changes explains, and draws the map from it; otherwise it waits for a person (--force after a look).
 
 on:

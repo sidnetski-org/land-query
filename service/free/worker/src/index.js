@@ -386,7 +386,7 @@ Contains LINZ data (CC BY 4.0), Stats NZ data (CC BY 4.0), the NZDep2023 index (
 zoning, hazard, tsunami zone and liquefaction data (CC BY 4.0; Wairarapa's tsunami zones CC BY 3.0 NZ; each credit in
 about); DOC public conservation land and DOC tracks (CC BY 4.0, Department of Conservation); OpenStreetMap-derived
 walking distances under the ODbL.
-Contact and source code: https://github.com/sidnetski/land-query (issues).
+Contact and source code: https://github.com/sidnetski-org/land-query (issues).
 `;
 
 export default {

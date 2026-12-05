@@ -589,7 +589,7 @@ def test_contains_is_for_text_columns_only():
     try: lq.search(where=[dict(column="area_m2", op="contains", value=".")]); assert False
     except QueryError as e: assert "for text columns" in str(e)
     assert lq.search(where=[dict(column="appellation", op="contains", value="lot 1")])["total"] == 1
-    assert "not advice" in lq.about()["caution"] and "github.com/sidnetski/land-query" in lq.about()["contact"]
+    assert "not advice" in lq.about()["caution"] and "github.com/sidnetski-org/land-query" in lq.about()["contact"]
 
 
 def test_area_files_from_another_build_of_the_index_are_refused():

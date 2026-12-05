@@ -28,7 +28,7 @@ URL=https://download.geofabrik.de/australia-oceania/new-zealand-latest.osm.pbf
 LOCK=$HOME/.local/state/claude/landquery-publish.lock
 WAIT=${LQ_WALK_LOCK_WAIT:-5400}
 NEXT=${LQ_NEXT:-$HOME/work/NEXT.md}
-CODE=sidnetski/land-query
+CODE=sidnetski-org/land-query
 UA="walk-refresh/1 (monthly download of the New Zealand extract)"
 
 mode=refresh force=0 dry=0

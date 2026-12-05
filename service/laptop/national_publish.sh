@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # Bring a new national index from Actions to the private repository and the laptop (D-27, D-29):
 #   service/laptop/national_publish.sh [--run RUN_ID] [--force] [--dry-run]
-# national.yml (public sidnetski/land-query) builds the index and keeps it as the run's `national-index` artifact
+# national.yml (public sidnetski-org/land-query) builds the index and keeps it as the run's `national-index` artifact
 # (30 days; title columns already dropped by national_merge.py). This script, on the laptop:
 # 1. picks the newest successful national.yml run (or --run), and stops quietly if the laptop already has it;
 # 2. downloads the artifact, strips it again (public_strip.py, belt and braces) and compares it with the current
 #    index (national_compare.py); if a check fails it stops (exit 3) and the index waits for a person, who looks and
 #    runs this again with --force (D-27: the first index after a review is always published by a person);
-# 3. publishes it as a release `national-DATE-RUN` in the private sidnetski/land-query-data;
+# 3. publishes it as a release `national-DATE-RUN` in the private sidnetski-org/land-query-data;
 # 4. swaps it into LQ_NATIONAL (the previous one kept as LQ_NATIONAL.prev), where publish_full.sh draws the map from.
 # Run before each weekly map publish (landquery-publish.service, ExecStartPre, failures there do not stop the map).
 set -euo pipefail
 LQ=${LQ:-$HOME/work/projects/land-query}
 NAT=${LQ_NATIONAL:-$HOME/work/projects/land-query-national}
-CODE=sidnetski/land-query DATA=sidnetski/land-query-data
+CODE=sidnetski-org/land-query DATA=sidnetski-org/land-query-data
 run="" force=0 dry=0
 while [ $# -gt 0 ]; do
   case "$1" in --run) run=$2; shift;; --force) force=1;; --dry-run) dry=1;; *) echo "unknown: $1"; exit 2;; esac; shift

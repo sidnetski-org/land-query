@@ -110,7 +110,7 @@ class LandQuery:
             licence_note=self.licence_note(),
             caution="Information only, not advice. Derived and modelled values are estimates from public data; check against "
                     "the sources (and with the council) before relying on them. Provided as is, without warranty of any kind.",
-            contact="https://github.com/sidnetski/land-query (issues)", terms=TERMS_URL,
+            contact="https://github.com/sidnetski-org/land-query (issues)", terms=TERMS_URL,
             boundary=self.council.ABOUT["boundary"], empty_values=self.council.ABOUT["empty_values"],   # per council (twelfth review)
             provenance_available=bool(self.prov), **({"credits": self.credits()} if self.credits() else {}))
 

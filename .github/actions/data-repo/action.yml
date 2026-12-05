@@ -1,6 +1,6 @@
 name: Data repository
 description: >
-  Adds the git remote `data` (the private sidnetski/land-query-data, D-29) with its deploy key, so a workflow in the
+  Adds the git remote `data` (the private sidnetski-org/land-query-data, D-29) with its deploy key, so a workflow in the
   public code repository reads and writes results there. The key is the DATA_DEPLOY_KEY secret (write access to that
   one repository only); it is never echoed and is removed when the job ends.
 inputs:
@@ -18,5 +18,5 @@ runs:
         printf '%s\n' "$KEY" > ~/.ssh/data_key && chmod 600 ~/.ssh/data_key
         # GitHub's published host key (docs: githubs-ssh-key-fingerprints), not a scan
         echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
-        git remote add data git@github.com:sidnetski/land-query-data.git
+        git remote add data git@github.com:sidnetski-org/land-query-data.git
         git config core.sshCommand "ssh -i ~/.ssh/data_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
